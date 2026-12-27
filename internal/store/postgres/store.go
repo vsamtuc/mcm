@@ -274,7 +274,7 @@ func (s *Store) ProfessorCourses(ctx context.Context, professorID int64) ([]cour
 }
 
 func (s *Store) ListStudents(ctx context.Context) ([]course.Student, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, keycloak_id, university_id, username, created_at FROM students ORDER BY id`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, keycloak_id, COALESCE(university_id, ''), username, created_at FROM students ORDER BY id`)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +385,7 @@ func (s *Store) UpdateTeam(ctx context.Context, teamID int64, input course.Updat
 	}
 	if len(assignments) == 0 {
 		// nothing to change, just fetch existing
-		return s.fetchTeam(ctx, teamID)
+		return s.GetTeam(ctx, teamID)
 	}
 	args = append(args, teamID)
 	query := fmt.Sprintf("UPDATE teams SET %s WHERE id = $%d", strings.Join(assignments, ", "), idx)
@@ -400,7 +400,7 @@ func (s *Store) UpdateTeam(ctx context.Context, teamID int64, input course.Updat
 	if n == 0 {
 		return course.Team{}, course.ErrNotFound
 	}
-	return s.fetchTeam(ctx, teamID)
+	return s.GetTeam(ctx, teamID)
 }
 
 func (s *Store) DeleteTeam(ctx context.Context, teamID int64) error {
@@ -422,7 +422,7 @@ func (s *Store) AddTeamMember(ctx context.Context, teamID int64, studentID int64
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO team_memberships (team_id, student_id) VALUES ($1, $2)`, teamID, studentID); err != nil {
 		return course.Team{}, mapPgError(err)
 	}
-	return s.fetchTeam(ctx, teamID)
+	return s.GetTeam(ctx, teamID)
 }
 
 func (s *Store) RemoveTeamMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error) {
@@ -437,7 +437,7 @@ func (s *Store) RemoveTeamMember(ctx context.Context, teamID int64, studentID in
 	if n == 0 {
 		return course.Team{}, course.ErrNotFound
 	}
-	return s.fetchTeam(ctx, teamID)
+	return s.GetTeam(ctx, teamID)
 }
 
 // Resource store delegation
@@ -603,7 +603,7 @@ func mapPgError(err error) error {
 	}
 }
 
-func (s *Store) fetchTeam(ctx context.Context, id int64) (course.Team, error) {
+func (s *Store) GetTeam(ctx context.Context, id int64) (course.Team, error) {
 	var t course.Team
 	err := s.db.QueryRowContext(ctx, `SELECT id, course_id, name, status, created_at FROM teams WHERE id = $1`, id).
 		Scan(&t.ID, &t.CourseID, &t.Name, &t.Status, &t.CreatedAt)
@@ -614,4 +614,30 @@ func (s *Store) fetchTeam(ctx context.Context, id int64) (course.Team, error) {
 		return course.Team{}, err
 	}
 	return t, nil
+}
+
+func (s *Store) FindStudentIDBySubject(ctx context.Context, subject string) (int64, error) {
+	var id int64
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM students WHERE keycloak_id=$1`, subject).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, course.ErrNotFound
+	}
+	return id, err
+}
+
+func (s *Store) StudentTeamIDs(ctx context.Context, courseID, studentID int64) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id FROM teams t JOIN team_memberships m ON m.team_id=t.id WHERE t.course_id=$1 AND m.student_id=$2`, courseID, studentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

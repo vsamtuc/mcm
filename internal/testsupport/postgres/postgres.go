@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"testing"
 	"time"
 
@@ -71,25 +70,23 @@ func (i *Instance) ConnURI() string {
 func waitForReady(ctx context.Context, dsn string) error {
 	deadline := time.Now().Add(30 * time.Second)
 	for {
-		ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		db, err := sql.Open("pgx", dsn)
 		if err == nil {
-			pingErr := db.PingContext(ctx)
+			err = db.PingContext(pingCtx)
 			_ = db.Close()
-			cancel()
-			if pingErr == nil {
-				return nil
-			}
 		}
-		if err != nil {
-			cancel()
+		cancel()
+		if err == nil {
+			return nil
 		}
 		if time.Now().After(deadline) {
-			if err != nil {
-				return err
-			}
-			return errors.New("ping timeout")
+			return err
 		}
-		time.Sleep(500 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
 }

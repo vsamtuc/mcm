@@ -1,0 +1,109 @@
+# MCM architecture
+
+MCM manages access to shared infrastructure through courses, enrollments and
+teams. A course can offer several kinds of resource. For example, each team
+could receive a Kubernetes namespace and each student a storage bucket.
+
+## Runtime and dependencies
+
+```text
+Browser or API client
+    → net/http + authentication middleware
+    → application service
+    → store interface → PostgreSQL or development memory store
+```
+
+- [cmd/mcm](cmd/mcm/main.go) configures the HTTP server and authentication.
+  [internal/app](internal/app/app.go) owns database startup, schema readiness,
+  service construction and shutdown.
+- [HTTP handlers](internal/transport/http) render embedded HTML templates or
+  return JSON. Both call the same [application interface](pkg/application/service.go).
+  A future CLI should use the API so it follows the same access rules.
+- [The service](internal/service/service.go) applies authorization and business
+  rules. Hiding an action in a template is insufficient. Every operation must
+  check the caller and the affected course or owner before changing state.
+- [Domain types](pkg/course) and [resource types](pkg/resource) are independent
+  of HTTP and SQL. [Store interfaces](pkg/store/store.go) isolate persistence.
+  PostgreSQL is the durable store. Development mode uses process-local memory
+  and simulated identities. See [local setup](README.md#local-development).
+
+## Identity and enrollment
+
+Keycloak owns registration, credential recovery and authentication. The
+browser uses authorization code flow with PKCE. The API also accepts bearer
+tokens. The application receives the authenticated subject and roles through
+the request context. In the configured single realm, the subject links to
+`keycloak_id`. Email addresses and display names can change.
+
+The bundled realm enables registration and email verification. Completing
+registration requires mail delivery, role configuration and local profile
+creation. The proposed default is a student role for new accounts, with
+professor and administrator roles assigned explicitly. On first authenticated
+access MCM should create or find the local profile by subject. Only consider
+registration through the MCM UI and CLI if Keycloak cannot support the
+required workflow.
+
+A professor's role permits course creation. Course management also requires
+a primary instructor assignment to the specific course. Administrators can manage all courses.
+The service currently supports staff-managed enrollment. The student page
+is a placeholder. The next workflow is open self-enrollment in active courses
+within the add/drop period. Derive the student from the authenticated subject.
+Keep eligibility in the service so a course code, email whitelist or external
+vetting service can be introduced later. No such vetting is required today.
+
+Teams belong to one course. Team membership and enrollment are separate
+relationships. Team size, lock dates and change requests exist in the schema.
+The complete approval workflow and its UI remain future work.
+
+## Resources and drivers
+
+| Concept | Meaning | Example |
+| --- | --- | --- |
+| Resource class | A versioned type supported by a driver | DNS record |
+| Resource set | One course's configuration for a class and owner type | One name per team under a course domain |
+| Resource | An instance belonging to an owner in that set | A single team's DNS record |
+
+The set supplies the owner type. An owner ID alone is ambiguous because
+student, team and course IDs can overlap. A student in a team needs a
+membership identity. Define its lifecycle on team changes before enabling
+that allocation mode. A student can allocate a team resource only when enrolled and assigned to
+exactly one team in the course. Release is restricted to managers.
+The JSON `spec` holds desired configuration and
+`status` holds observed state. Treat both as driver-specific data.
+
+### Planned driver boundary
+
+MCM will select an **in-process driver** for each resource class. At startup
+drivers declare supported classes and versions. MCM should synchronize these
+with persisted classes without changing existing IDs. Clients discover
+classes through the listing API. The initial implementation can register Go
+packages at startup. There is no driver registry or provisioning loop yet.
+
+1. The service checks the caller, course, membership and requested ownership.
+2. The driver validates the set and instance specifications for its class.
+3. MCM persists the request. The driver creates or reconciles the external
+   object and reports status. Use a stable resource identity so retries do
+   not duplicate infrastructure.
+4. For release, retain enough state to retry cleanup until the driver confirms
+   deletion. Course and team deletion must account for pending cleanup.
+
+A driver can call a provider API directly, manage local state or delegate to
+a Kubernetes operator. Kubernetes is also a deployment option for MCM itself.
+These are independent decisions. Start with a test driver before choosing
+the first provider. Retry scheduling, credential handling and the precise Go
+interface remain open.
+
+Today the resource service manages database records only. Deleting a record
+does not clean up external infrastructure. Keep resource operations internal
+until caller-specific access, owner validation and cleanup are complete.
+
+## Persistence and deployment
+
+The application checks the exact clean migration version at startup. A
+separate migration job owns schema changes. Add numbered migrations and
+test upgrades against existing data. Never assume a historical version 1
+database matches today's initial SQL. See the [migration notes](README.md#database-migrations).
+
+The [Kustomize overlays](deploy/kustomize) deploy the API, PostgreSQL and
+Keycloak. The development overlay uses real authentication and persistence.
+It is distinct from running the binary with `MCM_DEVEL_MODE=1`.

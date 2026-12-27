@@ -198,6 +198,10 @@ func (s *stubStore) UnenrollStudent(ctx context.Context, courseID int64, student
 	return nil
 }
 
+func (s *stubStore) GetTeam(ctx context.Context, teamID int64) (course.Team, error) {
+	return course.Team{}, course.ErrNotFound
+}
+
 func (s *stubStore) ListTeams(ctx context.Context, courseID int64) ([]course.Team, error) {
 	return nil, nil
 }
@@ -284,4 +288,123 @@ func (s *stubStore) UpdateResource(ctx context.Context, r resource.Resource) err
 
 func (s *stubStore) DeleteResource(ctx context.Context, id int64) error {
 	return nil
+}
+
+func (s *stubStore) FindStudentIDBySubject(ctx context.Context, subject string) (int64, error) {
+	return 0, course.ErrNotFound
+}
+
+func TestCourseManagementScope(t *testing.T) {
+	st := memorystore.New()
+	st.SeedProfessor("primary", 1)
+	st.SeedProfessor("other", 2)
+	svc := New(st)
+	primary := auth.WithUser(context.Background(), auth.User{Subject: "primary", Roles: []string{"professor"}})
+	c, err := svc.CreateCourse(primary, course.CreateCourseInput{Code: "CS1", Title: "Intro", Term: "Fall"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := svc.CreateTeam(primary, course.CreateTeamInput{CourseID: c.ID, Name: "Alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, subject, role string
+		want                error
+	}{
+		{"student with professor mapping", "primary", "student", course.ErrForbidden},
+		{"unassigned professor", "other", "professor", course.ErrForbidden},
+		{"primary", "primary", "professor", nil},
+		{"admin", "admin", "admin", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := auth.WithUser(context.Background(), auth.User{Subject: tc.subject, Roles: []string{tc.role}})
+			title := "Updated"
+			_, err := svc.UpdateCourse(ctx, c.ID, course.UpdateCourseInput{Title: &title})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("update: %v", err)
+			}
+			_, err = svc.SetCourseInactive(ctx, c.ID)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("deactivate: %v", err)
+			}
+			_, err = svc.UpdateTeam(ctx, team.ID, course.UpdateTeamInput{Name: &title})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("team: %v", err)
+			}
+		})
+	}
+	if _, err := svc.UpdateCourse(context.Background(), c.ID, course.UpdateCourseInput{}); !errors.Is(err, course.ErrUnauthenticated) {
+		t.Fatal(err)
+	}
+}
+
+func TestResourceOwnerScope(t *testing.T) {
+	st := memorystore.New()
+	svc := New(st)
+	ctx := auth.WithUser(context.Background(), auth.User{Roles: []string{"admin"}})
+	c, err := svc.CreateCourse(ctx, course.CreateCourseInput{Code: "CS1", Title: "Intro", Term: "Fall"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	team, err := svc.CreateTeam(ctx, course.CreateTeamInput{CourseID: c.ID, Name: "A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SeedStudent(team.ID, "student", "Alex")
+	student := auth.WithUser(context.Background(), auth.User{Subject: "student", Roles: []string{"student"}})
+	class, err := st.CreateResourceClass(ctx, resource.ResourceClass{Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	personal, err := svc.CreateResourceSet(ctx, c.ID, class.ID, resource.OwnerTypeStudent, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := svc.CreateResourceSet(ctx, c.ID, class.ID, resource.OwnerTypeTeam, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.AllocateResource(student, personal.ID, nil); !errors.Is(err, course.ErrForbidden) {
+		t.Fatalf("unenrolled: %v", err)
+	}
+	if _, err := svc.EnrollStudentInCourse(ctx, c.ID, team.ID); err != nil {
+		t.Fatal(err)
+	}
+	mine, err := svc.AllocateResource(student, personal.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, err := svc.AllocateResourceForOwner(ctx, shared.ID, team.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := svc.ListResourcesByStudent(student, team.ID)
+	if err != nil || len(list) != 1 || list[0].ID != mine.ID {
+		t.Fatalf("student: %v %v", list, err)
+	}
+	list, err = svc.ListResourcesByTeam(ctx, team.ID)
+	if err != nil || len(list) != 1 || list[0].ID != theirs.ID {
+		t.Fatalf("team: %v %v", list, err)
+	}
+	if _, err := svc.GetResource(student, theirs.ID); !errors.Is(err, course.ErrForbidden) {
+		t.Fatalf("unrelated team: %v", err)
+	}
+	if _, err := svc.TeamAddMember(ctx, team.ID, team.ID); err != nil {
+		t.Fatal(err)
+	}
+	list, err = svc.ListCourseResources(student, c.ID)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("member: %v %v", list, err)
+	}
+	if _, err := svc.GetResource(student, theirs.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.ReleaseResource(student, theirs.ID); !errors.Is(err, course.ErrForbidden) {
+		t.Fatalf("release: %v", err)
+	}
+}
+
+func (s *stubStore) StudentTeamIDs(ctx context.Context, courseID, studentID int64) ([]int64, error) {
+	return nil, nil
 }

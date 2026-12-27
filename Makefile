@@ -22,15 +22,18 @@ all:
 	@echo dev-migrate
 	@echo prod-migrate
 
-minikube-apply:
-	minikube image load $(DOCKERHUB_USER)/mcm:dev
-	minikube image load $(MIGRATE_IMAGE)
-	kubectl apply -k deploy/kustomize/overlays/dev
+# Stream the exact local images even when Minikube has cached the dev tags.
+.PHONY: minikube-load minikube-apply
+minikube-load:
+	$(DOCKER) save $(DOCKERHUB_USER)/mcm:dev $(MIGRATE_IMAGE) | minikube image load -
+
+minikube-apply: minikube-load
+	kubectl --context=$(K8S_CONTEXT) apply -k deploy/kustomize/overlays/dev
 
 minikube-migrate:
 	kubectl delete job/mcm-migrate -n $(K8S_NS) --ignore-not-found
 	kubectl apply -k $(MIGRATE_OVERLAY_DEV)
-	kubectl wait --for=condition=complete --timeout=120s -n $(K8S_NS) job/mcm-mcm-migrate
+	kubectl wait --for=condition=complete --timeout=120s -n $(K8S_NS) job/mcm-migrate
 
 minikube-delete:
 	kubectl delete -k deploy/kustomize/overlays/dev

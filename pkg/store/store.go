@@ -23,11 +23,14 @@ type Store interface {
 	// the given subject (keycloak ID).
 	FindProfessorIDBySubject(ctx context.Context, subject string) (int64, error)
 
+	FindStudentIDBySubject(ctx context.Context, subject string) (int64, error)
 	ListStudents(ctx context.Context) ([]course.Student, error)
 	StudentCourses(ctx context.Context, studentID int64) ([]course.Course, error)
 	EnrollStudent(ctx context.Context, courseID int64, studentID int64) error
 	UnenrollStudent(ctx context.Context, courseID int64, studentID int64) error
 
+	StudentTeamIDs(ctx context.Context, courseID, studentID int64) ([]int64, error)
+	GetTeam(ctx context.Context, teamID int64) (course.Team, error)
 	ListTeams(ctx context.Context, courseID int64) ([]course.Team, error)
 	CreateTeam(ctx context.Context, input course.CreateTeamInput) (course.Team, error)
 	UpdateTeam(ctx context.Context, teamID int64, input course.UpdateTeamInput) (course.Team, error)

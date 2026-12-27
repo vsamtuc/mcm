@@ -287,6 +287,19 @@ func (s *Store) UnenrollStudent(ctx context.Context, courseID int64, studentID i
 	return nil
 }
 
+func (s *Store) GetTeam(ctx context.Context, teamID int64) (course.Team, error) {
+	if err := ctx.Err(); err != nil {
+		return course.Team{}, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	team, ok := s.teams[teamID]
+	if !ok {
+		return course.Team{}, course.ErrNotFound
+	}
+	return team, nil
+}
+
 func (s *Store) ListTeams(ctx context.Context, courseID int64) ([]course.Team, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -522,3 +535,29 @@ func (s *Store) DeleteResource(ctx context.Context, id int64) error {
 }
 
 var _ store.Store = (*Store)(nil)
+
+func (s *Store) FindStudentIDBySubject(ctx context.Context, subject string) (int64, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for id, st := range s.students {
+		if st.KeycloakID == subject {
+			return id, nil
+		}
+	}
+	return 0, course.ErrNotFound
+}
+
+func (s *Store) StudentTeamIDs(ctx context.Context, courseID, studentID int64) ([]int64, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	var ids []int64
+	for id, members := range s.teamMembers {
+		if _, ok := members[studentID]; ok && s.teams[id].CourseID == courseID {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}

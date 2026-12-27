@@ -253,6 +253,7 @@ func (s *ResourceStore) UpdateResource(ctx context.Context, r resource.Resource)
 		r.Status = []byte("{}")
 	}
 	r.ResourceSetID = existing.ResourceSetID
+	r.OwnerID = existing.OwnerID
 	r.ResourceClassID = existing.ResourceClassID
 	r.CreatedAt = existing.CreatedAt
 	r.LastUpdated = time.Now().UTC()

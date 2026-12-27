@@ -1,12 +1,15 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
+namespace: mcm
+
 resources:
   - ../../base
   - cert-issuer.yaml
 
 images:
-  - name: ghcr.io/yourorg/mcm
+  - name: docker.io/vsam/mcm:none
+    newName: ghcr.io/yourorg/mcm
     newTag: ${GIT_SHA}
   - name: quay.io/keycloak/keycloak
     newTag: 26.4.7

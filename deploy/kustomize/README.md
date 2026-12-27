@@ -1,79 +1,69 @@
+# Kubernetes deployment
 
-# Layout 
+Run commands from the repository root. The manifests use namespace `mcm`.
+The development overlay runs PostgreSQL, Keycloak with PostgreSQL storage,
+the API and a migration Job. It uses sample credentials and local images.
+Keep it isolated from public networks.
 
-```
-deploy/kustomize/mcm/
-├── base/
-│   ├── kustomization.yaml
-│   ├── namespace.yaml
-│   ├── mcm-deployment.yaml
-│   ├── mcm-service.yaml
-│   ├── mcm-ingress.yaml
-│   ├── postgres-statefulset.yaml
-│   ├── postgres-service.yaml
-│   ├── postgres-service-headless.yaml
-│   ├── keycloak-deployment.yaml
-│   ├── keycloak-service.yaml
-│   └── initdb-configmap.yaml         # creates DBs/users at first boot
-└── overlays/
-    ├── dev/
-    │   ├── kustomization.yaml
-    │   ├── patches/
-    │   │   ├── mcm-deployment.yaml   # debug env, replicas, resources
-    │   │   ├── ingress-host.yaml     # host/tls
-    │   │   └── keycloak-env.yaml     # “start-dev” or DB URL
-    │   └── secret-generator.yaml     # non-prod only (optional)
-    └── prod/
-        ├── kustomization.yaml
-        └── patches/
-            ├── mcm-deployment.yaml
-            ├── ingress-host.yaml
-            └── storage-and-resources.yaml
+## Inspect without deploying
+
+```sh
+kubectl kustomize deploy/kustomize/overlays/dev > /dev/null
+kubectl --context=mcm -n mcm apply --dry-run=server -k deploy/kustomize/overlays/dev -o name
+kubectl --context=mcm -n mcm get pods
 ```
 
----
+The server dry run assumes the namespace already exists. Review the selected
+context before applying changes. To use the ingress, enable the Minikube
+ingress controller and resolve `mcm.minikube` and `keycloak.mcm.minikube`
+to its address.
 
-# ▶️ Apply (examples)
+## Minikube
 
-```bash
-# Dev
-kubectl kustomize deploy/kustomize/mcm/overlays/dev | kubectl apply -f -
+Check the [database upgrade notes](../../README.md#database-migrations)
+and back up an existing database first. Build and load both local images
+into the Minikube profile used by the `mcm` context.
 
-# Prod (expects secrets to already exist; no secretGenerator)
-kubectl kustomize deploy/kustomize/mcm/overlays/prod | kubectl apply -f -
+```sh
+make dev-build
+make minikube-load
+minikube image ls --format table | grep mcm
+docker image ls vsam/mcm
+docker image ls vsam/mcm-migrate
 ```
 
----
+Verify that the image IDs match. The load target streams the current Docker
+images to the active Minikube profile to avoid stale cached tags.
 
-## ✅ Notes & tips
+For a new installation, run `make dev-apply`. The migration Job and API
+start independently. The API can restart until PostgreSQL, the schema and
+Keycloak are ready. Check the Job before its five-minute cleanup window.
 
-* **Names & DNS**: with `namePrefix: mcm-`, your services become `mcm-api`, `mcm-postgres`, `mcm-keycloak`. DNS: `mcm-api.mcm.svc.cluster.local`.
-* **Keycloak vs DB**: the base uses Postgres; you can flip to `start-dev` (embedded H2) in dev overlay for speed.
-* **Secrets**: keep out of git. For prod, create `postgres-superuser`, `mcm-db-secret`, `keycloak-db-secret`, `keycloak-admin` out-of-band (or use SOPS/ESO).
-* **Ingress**: adjust `ingressClassName`/annotations for your ingress controller; add TLS in prod.
-* **Health**: the probes shown are sane defaults; tune to your images/boot-time.
-* **GitHub Actions**: set `GIT_SHA` and run `kubectl kustomize overlays/prod | kubectl apply -f -`.
-
----
-
-## 🗄️ Schema migrations via Job
-
-Migrations live in `db/migrations` and are executed with the `mcm-migrate` job found under `base/migrate-job`:
-
-```bash
-# Build/push the image referenced by the overlay (defaults: docker.io/vsam/mcm-migrate:dev)
-make migrate-build
-
-# Dev cluster
-kubectl delete job/mcm-migrate -n mcm --ignore-not-found
-kubectl kustomize deploy/kustomize/base/migrate-job/overlays/dev | kubectl apply -n mcm -f -
-kubectl wait --for=condition=complete -n mcm job/mcm-migrate
-
-# Prod (image name/tag overridden via ${GIT_SHA})
-kubectl kustomize deploy/kustomize/base/migrate-job/overlays/prod | kubectl apply -n mcm -f -
+```sh
+kubectl --context=mcm -n mcm wait --for=condition=complete --timeout=120s job/mcm-migrate
+kubectl --context=mcm -n mcm rollout status deployment/mcm-api
 ```
 
-Running the job is idempotent; reapply after deleting any finished job to rerun migrations during a rollout. The primary dev/prod overlays already include the migrate job as a resource, so standard `make dev-apply` / `make prod-apply` will automatically create it before deploying the API pods.
+For an existing installation, ensure no migration is running. Run
+`make dev-migrate` to replace the Job and wait for completion. Apply updated
+manifests with `make dev-apply`. Reapplying a completed Job alone does not
+rerun it. When reusing the same image tag, restart the API deployment after
+loading the new image so pods pick up the new binary.
 
-If you paste your **image name**, **desired ingress host**, and whether Keycloak should be **dev** or **DB-backed** in **dev**, I’ll tailor the overlays precisely and trim any extras.
+```sh
+kubectl --context=mcm -n mcm rollout restart deployment/mcm-api
+kubectl --context=mcm -n mcm rollout status deployment/mcm-api
+```
 
+## Production template
+
+The production overlay is a starting point. It expects cert-manager, ingress,
+a storage class and externally managed `postgres-superuser`, `mcm-db-secret`,
+`keycloak-db-secret` and `keycloak-admin` secrets. Replace the sample database
+bootstrap SQL and realm credentials, registry, DNS, issuer, Keycloak settings
+and redirect origins before use. Verify the Keycloak flags against the target
+image. Kustomize leaves `${GIT_SHA}` literal, so substitute a real image tag
+in both production overlays before applying them. The production migration
+Job is separate under `jobs/migrate/overlays/prod`. Run it before rolling out
+the matching API. Never rely on the Makefile's default development context
+for production.

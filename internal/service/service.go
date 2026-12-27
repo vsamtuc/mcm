@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,7 +9,6 @@ import (
 	"github.com/vsamtuc/mcm/pkg/application"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
-	"github.com/vsamtuc/mcm/pkg/resource"
 	"github.com/vsamtuc/mcm/pkg/store"
 )
 
@@ -60,7 +58,7 @@ func (s *Service) ListProfessors(ctx context.Context) ([]course.Professor, error
 // Return the courses instructed by the given professor. Requires admin role, or
 // professor themselves.
 func (s *Service) ProfessorCourses(ctx context.Context, professorID int64) ([]course.Course, error) {
-	if err := requreAdminOrProfessorSelf(ctx, s.store, professorID); err != nil {
+	if err := requireAdminOrProfessorSelf(ctx, s.store, professorID); err != nil {
 		return nil, err
 	}
 	return s.store.ProfessorCourses(ctx, professorID)
@@ -85,10 +83,22 @@ func (s *Service) CreateCourse(ctx context.Context, input course.CreateCourseInp
 	if !user.HasAnyRole("admin", "professor") {
 		return course.Course{}, course.ErrForbidden
 	}
+	// Link an existing professor profile when the creation form omits instructors.
+	if !user.HasRole("admin") && len(input.Instructors) == 0 && user.Subject != "" {
+		id, err := s.store.FindProfessorIDBySubject(ctx, user.Subject)
+		if err == nil {
+			input.Instructors = []course.Instructor{{ProfessorID: id, Role: "primary"}}
+		} else if !errors.Is(err, course.ErrNotFound) {
+			return course.Course{}, err
+		}
+	}
 	return s.store.CreateCourse(ctx, input)
 }
 
 func (s *Service) UpdateCourse(ctx context.Context, id int64, input course.UpdateCourseInput) (course.Course, error) {
+	if err := s.requireCourseManager(ctx, id); err != nil {
+		return course.Course{}, err
+	}
 	return s.store.UpdateCourse(ctx, id, input)
 }
 
@@ -106,14 +116,14 @@ func (s *Service) DeleteCourse(ctx context.Context, id int64) error {
 }
 
 func (s *Service) SetCourseActive(ctx context.Context, id int64) (course.Course, error) {
-	if err := s.requireInstructorOrAdmin(ctx); err != nil {
+	if err := s.requireCourseManager(ctx, id); err != nil {
 		return course.Course{}, err
 	}
 	return s.store.UpdateCourseActive(ctx, id, true)
 }
 
 func (s *Service) SetCourseInactive(ctx context.Context, id int64) (course.Course, error) {
-	if err := s.requireInstructorOrAdmin(ctx); err != nil {
+	if err := s.requireCourseManager(ctx, id); err != nil {
 		return course.Course{}, err
 	}
 	return s.store.UpdateCourseActive(ctx, id, false)
@@ -166,7 +176,7 @@ func (s *Service) ensureInstructorAccess(ctx context.Context, cr course.Course) 
 	if user.HasRole("admin") {
 		return nil
 	}
-	if strings.TrimSpace(user.Subject) == "" {
+	if !user.HasRole("professor") || strings.TrimSpace(user.Subject) == "" {
 		return course.ErrForbidden
 	}
 	profID, err := s.store.FindProfessorIDBySubject(ctx, user.Subject)
@@ -182,15 +192,20 @@ func (s *Service) ensureInstructorAccess(ctx context.Context, cr course.Course) 
 	return nil
 }
 
-func (s *Service) requireInstructorOrAdmin(ctx context.Context) error {
-	user, ok := auth.UserFrom(ctx)
-	if !ok {
-		return course.ErrUnauthenticated
+func (s *Service) requireCourseManager(ctx context.Context, id int64) error {
+	c, err := s.GetCourse(ctx, id)
+	if err != nil {
+		return err
 	}
-	if user.HasAnyRole("admin", "professor") {
-		return nil
+	return s.ensureInstructorAccess(ctx, c)
+}
+
+func (s *Service) requireTeamManager(ctx context.Context, id int64) error {
+	team, err := s.store.GetTeam(ctx, id)
+	if err != nil {
+		return err
 	}
-	return course.ErrForbidden
+	return s.requireCourseManager(ctx, team.CourseID)
 }
 
 func isPrimaryInstructor(instructors []course.Instructor, professorID int64) bool {
@@ -211,13 +226,13 @@ func cloneInstructors(in []course.Instructor) []course.Instructor {
 	return out
 }
 
-func requreAdminOrProfessorSelf(ctx context.Context, st store.Store, professorID int64) error {
+func requireAdminOrProfessorSelf(ctx context.Context, st store.Store, professorID int64) error {
 	user, ok := auth.UserFrom(ctx)
 	if !ok {
 		return course.ErrUnauthenticated
 	}
 	if !user.HasRole("admin") {
-		if strings.TrimSpace(user.Subject) == "" {
+		if !user.HasRole("professor") || strings.TrimSpace(user.Subject) == "" {
 			return course.ErrForbidden
 		}
 		profID, err := st.FindProfessorIDBySubject(ctx, user.Subject)
@@ -259,15 +274,21 @@ func normalizeInstructorRole(role string) string {
 }
 
 func (s *Service) ListStudents(ctx context.Context) ([]course.Student, error) {
+	if err := requireAdmin(ctx); err != nil {
+		return nil, err
+	}
 	return s.store.ListStudents(ctx)
 }
 
 func (s *Service) StudentCourses(ctx context.Context, studentID int64) ([]course.Course, error) {
+	if err := s.requireStudentOrAdmin(ctx, studentID); err != nil {
+		return nil, err
+	}
 	return s.store.StudentCourses(ctx, studentID)
 }
 
 func (s *Service) EnrollStudentInCourse(ctx context.Context, courseID int64, studentID int64) (course.Course, error) {
-	if err := s.requireInstructorOrAdmin(ctx); err != nil {
+	if err := s.requireCourseManager(ctx, courseID); err != nil {
 		return course.Course{}, err
 	}
 	if err := s.store.EnrollStudent(ctx, courseID, studentID); err != nil {
@@ -277,7 +298,7 @@ func (s *Service) EnrollStudentInCourse(ctx context.Context, courseID int64, stu
 }
 
 func (s *Service) UnenrollStudentFromCourse(ctx context.Context, courseID int64, studentID int64) (course.Course, error) {
-	if err := s.requireInstructorOrAdmin(ctx); err != nil {
+	if err := s.requireCourseManager(ctx, courseID); err != nil {
 		return course.Course{}, err
 	}
 	if err := s.store.UnenrollStudent(ctx, courseID, studentID); err != nil {
@@ -287,171 +308,74 @@ func (s *Service) UnenrollStudentFromCourse(ctx context.Context, courseID int64,
 }
 
 func (s *Service) ListTeams(ctx context.Context, courseID int64) ([]course.Team, error) {
+	if err := s.requireCourseManager(ctx, courseID); err != nil {
+		return nil, err
+	}
 	return s.store.ListTeams(ctx, courseID)
 }
 
 func (s *Service) CreateTeam(ctx context.Context, input course.CreateTeamInput) (course.Team, error) {
-	if err := s.requireInstructorOrAdmin(ctx); err != nil {
+	if err := s.requireCourseManager(ctx, input.CourseID); err != nil {
 		return course.Team{}, err
 	}
 	return s.store.CreateTeam(ctx, input)
 }
 
 func (s *Service) UpdateTeam(ctx context.Context, teamID int64, input course.UpdateTeamInput) (course.Team, error) {
-	if err := s.requireInstructorOrAdmin(ctx); err != nil {
+	if err := s.requireTeamManager(ctx, teamID); err != nil {
 		return course.Team{}, err
 	}
 	return s.store.UpdateTeam(ctx, teamID, input)
 }
 
 func (s *Service) DeleteTeam(ctx context.Context, teamID int64) error {
-	if err := s.requireInstructorOrAdmin(ctx); err != nil {
+	if err := s.requireTeamManager(ctx, teamID); err != nil {
 		return err
 	}
 	return s.store.DeleteTeam(ctx, teamID)
 }
 
 func (s *Service) TeamAddMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error) {
-	if err := s.requireInstructorOrAdmin(ctx); err != nil {
+	if err := s.requireTeamManager(ctx, teamID); err != nil {
 		return course.Team{}, err
 	}
 	return s.store.AddTeamMember(ctx, teamID, studentID)
 }
 
 func (s *Service) TeamRemoveMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error) {
-	if err := s.requireInstructorOrAdmin(ctx); err != nil {
+	if err := s.requireTeamManager(ctx, teamID); err != nil {
 		return course.Team{}, err
 	}
 	return s.store.RemoveTeamMember(ctx, teamID, studentID)
 }
 
-func (s *Service) AllocateResource(ctx context.Context, resourceSetID int64, spec map[string]interface{}) (resource.Resource, error) {
-	return s.AllocateResourceForOwner(ctx, resourceSetID, 0, spec)
+func (s *Service) currentStudent(ctx context.Context) (int64, error) {
+	user, ok := auth.UserFrom(ctx)
+	if !ok {
+		return 0, course.ErrUnauthenticated
+	}
+	if !user.HasRole("student") || strings.TrimSpace(user.Subject) == "" {
+		return 0, course.ErrForbidden
+	}
+	id, err := s.store.FindStudentIDBySubject(ctx, user.Subject)
+	if errors.Is(err, course.ErrNotFound) {
+		return 0, course.ErrForbidden
+	}
+	return id, err
 }
 
-func (s *Service) AllocateResourceForOwner(ctx context.Context, resourceSetID int64, ownerID int64, spec map[string]interface{}) (resource.Resource, error) {
-	specRaw, err := marshalSpec(spec)
+func (s *Service) requireStudentOrAdmin(ctx context.Context, id int64) error {
+	if requireAdmin(ctx) == nil {
+		return nil
+	}
+	studentID, err := s.currentStudent(ctx)
 	if err != nil {
-		return resource.Resource{}, err
+		return err
 	}
-	res := resource.Resource{
-		ResourceSetID: resourceSetID,
-		OwnerID:       ownerID,
-		Spec:          specRaw,
-		Status:        json.RawMessage(`{}`),
+	if id != studentID {
+		return course.ErrForbidden
 	}
-	return s.store.CreateResource(ctx, res)
-}
-
-func (s *Service) ReleaseResource(ctx context.Context, resourceID int64) error {
-	return s.store.DeleteResource(ctx, resourceID)
-}
-
-func (s *Service) GetResource(ctx context.Context, id int64) (resource.Resource, error) {
-	return s.store.GetResource(ctx, id)
-}
-
-func (s *Service) ListResourcesByStudent(ctx context.Context, studentID int64) ([]resource.Resource, error) {
-	return s.listResourcesByOwner(ctx, studentID)
-}
-
-func (s *Service) ListResourcesByTeam(ctx context.Context, teamID int64) ([]resource.Resource, error) {
-	return s.listResourcesByOwner(ctx, teamID)
-}
-
-func (s *Service) ListCourseResources(ctx context.Context, courseID int64) ([]resource.Resource, error) {
-	sets, err := s.store.ListResourceSetsByCourse(ctx, courseID)
-	if err != nil {
-		return nil, err
-	}
-	return s.listResourcesForSets(ctx, sets, nil)
-}
-
-func (s *Service) ListResourcesBySet(ctx context.Context, resourceSetID int64) ([]resource.Resource, error) {
-	return s.store.ListResourcesBySet(ctx, resourceSetID)
-}
-
-func (s *Service) CreateResourceSet(ctx context.Context, courseID int64, rcID int64, ownerType resource.ResourceOwnerType, spec map[string]interface{}) (resource.ResourceSet, error) {
-	specRaw, err := marshalSpec(spec)
-	if err != nil {
-		return resource.ResourceSet{}, err
-	}
-	rs := resource.ResourceSet{
-		CourseID:        courseID,
-		ResourceClassID: rcID,
-		OwnerType:       ownerType,
-		Spec:            specRaw,
-		Status:          json.RawMessage(`{}`),
-	}
-	return s.store.CreateResourceSet(ctx, rs)
-}
-
-func (s *Service) ListResourceSetsByCourse(ctx context.Context, courseID int64) ([]resource.ResourceSet, error) {
-	return s.store.ListResourceSetsByCourse(ctx, courseID)
-}
-
-func (s *Service) ListResourceSetsByClass(ctx context.Context, resourceClassID int64) ([]resource.ResourceSet, error) {
-	return s.store.ListResourceSetsByClass(ctx, resourceClassID)
-}
-
-func (s *Service) ListResourceClasses(ctx context.Context) ([]resource.ResourceClass, error) {
-	return s.store.ListResourceClasses(ctx)
-}
-
-func marshalSpec(spec map[string]interface{}) (json.RawMessage, error) {
-	if spec == nil {
-		return json.RawMessage(`{}`), nil
-	}
-	data, err := json.Marshal(spec)
-	if err != nil {
-		return nil, err
-	}
-	if len(data) == 0 {
-		return json.RawMessage(`{}`), nil
-	}
-	return data, nil
-}
-
-func (s *Service) listResourcesByOwner(ctx context.Context, ownerID int64) ([]resource.Resource, error) {
-	sets, err := s.allResourceSets(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return s.listResourcesForSets(ctx, sets, func(r resource.Resource, _ resource.ResourceSet) bool {
-		return r.OwnerID == ownerID
-	})
-}
-
-func (s *Service) allResourceSets(ctx context.Context) ([]resource.ResourceSet, error) {
-	courses, err := s.store.ListCourses(ctx)
-	if err != nil {
-		return nil, err
-	}
-	result := make([]resource.ResourceSet, 0)
-	for _, c := range courses {
-		sets, err := s.store.ListResourceSetsByCourse(ctx, c.ID)
-		if err != nil {
-			return nil, err
-		}
-		result = append(result, sets...)
-	}
-	return result, nil
-}
-
-func (s *Service) listResourcesForSets(ctx context.Context, sets []resource.ResourceSet, filter func(resource.Resource, resource.ResourceSet) bool) ([]resource.Resource, error) {
-	items := make([]resource.Resource, 0)
-	for _, rs := range sets {
-		resources, err := s.store.ListResourcesBySet(ctx, rs.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range resources {
-			if filter == nil || filter(r, rs) {
-				items = append(items, r)
-			}
-		}
-	}
-	return items, nil
+	return nil
 }
 
 var _ application.Service = (*Service)(nil)

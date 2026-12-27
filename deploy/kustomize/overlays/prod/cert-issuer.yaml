@@ -1,5 +1,5 @@
-apiVersion: cert-manager.io/v1                                                        │ 337   │         basic(name, solverURI, ingress_class="nginx"):: cm.ClusterIssuer {
-kind: Issuer                                                                   │ 338   │             metadata: {
+apiVersion: cert-manager.io/v1
+kind: Issuer
 metadata:
   name: letsencrypt-production
 spec:

@@ -12,6 +12,7 @@ import (
 
 	testpg "github.com/vsamtuc/mcm/internal/testsupport/postgres"
 	"github.com/vsamtuc/mcm/pkg/course"
+	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
 func TestStoreCRUD(t *testing.T) {
@@ -133,9 +134,11 @@ func openDB(t *testing.T, dsn string) *sql.DB {
 
 func applyMigrations(t *testing.T, db *sql.DB) {
 	t.Helper()
-	files := []string{
-		"0001_init_schema.up.sql",
-	}
+	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql")
+}
+
+func applyFiles(t *testing.T, db *sql.DB, files ...string) {
+	t.Helper()
 	for _, file := range files {
 		path := filepath.Join("..", "..", "..", "db", "migrations", file)
 		contents, err := os.ReadFile(path)
@@ -158,4 +161,102 @@ func seedProfessor(t *testing.T, db *sql.DB) int64 {
 		t.Fatalf("insert professor: %v", err)
 	}
 	return id
+}
+
+func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := context.Background()
+	db := openDB(t, testpg.Start(ctx, t).ConnURI())
+	run := func(path string) {
+		t.Helper()
+		sql, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(string(sql)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("testdata/legacy_v1.sql")
+	if _, err := db.Exec(`
+ INSERT INTO students (keycloak_id,university_id,full_name,email) VALUES ('00000000-0000-0000-0000-000000000022','22','Alex','alex@example.org');
+ INSERT INTO courses (code,title,term,add_drop_deadline,team_lock_date) VALUES ('CS1','Intro','Fall',now(),now());
+ INSERT INTO course_enrollments (course_id,student_id) VALUES (1,1);`); err != nil {
+		t.Fatal(err)
+	}
+	applyFiles(t, db, "0002_resource_ownership.up.sql")
+	store := New(db)
+	seedProfessor(t, db)
+	students, err := store.ListStudents(ctx)
+	if err != nil || len(students) != 1 || students[0].FullName != "Alex" {
+		t.Fatalf("students %v, error %v", students, err)
+	}
+	courses, err := store.StudentCourses(ctx, students[0].ID)
+	if err != nil || len(courses) != 1 || !courses[0].Active || !courses[0].CreatedAt.Equal(courses[0].UpdatedAt) {
+		t.Fatalf("courses %v, error %v", courses, err)
+	}
+	team, err := store.CreateTeam(ctx, course.CreateTeamInput{CourseID: courses[0].ID, Name: "Alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AddTeamMember(ctx, team.ID, students[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := store.StudentTeamIDs(ctx, courses[0].ID, students[0].ID)
+	if err != nil || len(ids) != 1 || ids[0] != team.ID {
+		t.Fatalf("team IDs %v, error %v", ids, err)
+	}
+	class, err := store.CreateResourceClass(ctx, resource.ResourceClass{Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := store.CreateResourceSet(ctx, resource.ResourceSet{ResourceClassID: class.ID, CourseID: courses[0].ID, OwnerType: resource.OwnerTypeTeam})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := store.CreateResource(ctx, resource.Resource{ResourceSetID: set.ID, OwnerID: team.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpdateResource(ctx, resource.Resource{ID: r.ID}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.GetResource(ctx, r.ID)
+	if err != nil || got.OwnerID != team.ID {
+		t.Fatalf("got %+v, error %v", got, err)
+	}
+	list, err := store.ListResourcesBySet(ctx, set.ID)
+	if err != nil || len(list) != 1 || list[0].OwnerID != team.ID {
+		t.Fatalf("list %v, error %v", list, err)
+	}
+}
+
+func TestUpgradePreservesUnassignedResources(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := context.Background()
+	db := openDB(t, testpg.Start(ctx, t).ConnURI())
+	applyFiles(t, db, "0001_init_schema.up.sql")
+	_, err := db.Exec(`
+    INSERT INTO courses (code,title,term,add_drop_deadline,team_lock_date,active) VALUES ('CS1','Intro','Fall',now(),now(),false);
+    INSERT INTO resource_classes (name) VALUES ('test');
+    INSERT INTO resource_sets (course_id,resource_class_id,owner_type) VALUES (1,1,'Student');
+    INSERT INTO resources (resource_set_id,resource_class_id) VALUES (1,1);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyFiles(t, db, "0002_resource_ownership.up.sql")
+	st := New(db)
+	r, err := st.GetResource(ctx, 1)
+	if err != nil || r.OwnerID != 0 {
+		t.Fatalf("legacy resource %+v, error %v", r, err)
+	}
+	c, err := st.GetCourse(ctx, 1)
+	if err != nil || c.Active {
+		t.Fatalf("legacy course %+v, error %v", c, err)
+	}
+	applyFiles(t, db, "0002_resource_ownership.down.sql", "0002_resource_ownership.up.sql")
 }

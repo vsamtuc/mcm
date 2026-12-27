@@ -6,7 +6,7 @@ import (
 )
 
 /*
-	The  mcm application supports resource management for students and teams.
+	The MCM application supports resource management for students and teams.
 	There are three entities involved:
 	ResourceClass, ResourceSet and Resource.
 
@@ -42,17 +42,14 @@ import (
 	- Resource ID
 	- ResourceSet ID
 	- ResourceClass ID
-	- Owner Type (Student, Team, StudentInTeam)
+	- Owner ID (interpreted using the owner type of the set)
 	- The "spec" of the resource, which is a JSON blob that contains the details
 	  of the resource (e.g., namespace name, bucket name, etc.)
 	- The "status" of the resource, which is a JSON blob that contains the current
 	  status of the resource (e.g., provisioned, failed, etc.)
 
-	The actual provisioning and management of the resources is handled by
-	dedicated operators for each ResourceClass. The details of these operators
-	are outside the scope of this code.
-
-	TODO: Provide pointers to the operator spec.
+	MCM will register an in-process driver for each resource class.
+	Drivers may use provider APIs or delegate to operators. See ARCHITECTURE.md.
 */
 
 type ResourceClass struct {

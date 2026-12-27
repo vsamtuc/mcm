@@ -13,5 +13,6 @@ spec:
   volumeClaimTemplates:
     - metadata: { name: data }
       spec:
+        accessModes: ["ReadWriteOnce"]
         resources: { requests: { storage: 100Gi } }
         storageClassName: fast

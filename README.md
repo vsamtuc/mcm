@@ -1,36 +1,93 @@
 # Multiuser Cluster Manager
 
-Manage a Kubernetes cluster on behalf of multiple users.
+MCM manages courses, teams and access to shared infrastructure. See
+[ARCHITECTURE.md](ARCHITECTURE.md) for the application boundaries, open
+enrollment plan and proposed resource drivers.
 
 ## Local development
-- Run `scripts/dev.sh` before committing; it executes `go fmt`, `go vet`, and `go test -race` across the repo.
-- `go run ./cmd/mcm` starts the API on `:8080`; hit `/hello`, `/livez`, or `/readyz` to verify handlers in `internal/transport/http`.
-- Integration tests use Testcontainers (see `internal/app/app_integration_test.go`); keep Docker running locally or pass `-short` to skip them.
-- Experimental JSON endpoints under `/api/courses` expose CRUD over the in-memory store defined in `pkg/course` + `internal/store/memory`.
+
+Use Go 1.25.3 or newer. From the repository root, run
+
+```sh
+MCM_DEVEL_MODE=1 go run ./cmd/mcm
+```
+
+Open [the dashboard](http://localhost:8080/) or [courses](http://localhost:8080/courses).
+This mode uses an empty in-memory store and a simulated administrator.
+Restarting clears all changes. The server listens on port 8080 on all
+interfaces and accepts caller-supplied identities. Use only on a trusted
+development machine.
+
+```sh
+curl -fsS http://localhost:8080/readyz
+curl -fsS -H 'Content-Type: application/json' \
+  -d '{"code":"CS101","title":"Introduction","term":"Fall"}' \
+  http://localhost:8080/api/courses
+curl -fsS -H 'X-MCM-Dev-User: sub=demo&roles=student' \
+  http://localhost:8080/api/courses
+```
+
+The browser UI supports creating and listing courses and managing instructors.
+The JSON API also supports reading, updating and deleting individual courses.
+Student enrollment, teams and resources are still under development.
+
+## Checks
+
+```sh
+go vet ./...
+go test -short -race ./...  # skips PostgreSQL
+go test -race ./...         # requires Docker for Testcontainers
+```
+
+`bash scripts/dev.sh` also formats Go files before running vet and the full
+race suite. The PostgreSQL tests use disposable databases, including a
+historical schema fixture from commit `d5c9da7`.
 
 ## Database migrations
-- SQL migrations live in `db/migrations`; `0001_init_schema` seeds students, courses, teams, and approval tables.
-- Build the migration image (bundles the `migrate` CLI + SQL) with `make migrate-build`. Override `MIGRATE_IMAGE` to push to your registry.
-- The main dev/prod overlays already include the `mcm-migrate` job, so every `make dev-apply` / `make prod-apply` run will create the job, execute pending migrations, and clean it up via `ttlSecondsAfterFinished`.
-- Use the standalone targets when you need to run migrations outside a deploy:
-	- `make dev-migrate` → applies `deploy/kustomize/base/migrate-job/overlays/dev` after deleting any old job and waits for completion.
-	- `make prod-migrate` → same flow but points at the prod overlay (uses `${GIT_SHA}` for image tags).
 
-## Deploying
-- `make dev-apply` / `make prod-apply` wrap the main Kustomize overlays under `deploy/kustomize/overlays` (which now include the migrate job resource).
-- The `mcm-migrate` job fires automatically on each apply; rerun manually via the dedicated targets if you need to verify schema changes without touching the API Deployment.
+Outside development mode, MCM requires `DATABASE_URL` and a clean schema at
+**version 2**. The application checks this on startup. Run migrations
+separately using the [Kubernetes job](deploy/kustomize/README.md) or an
+installed golang-migrate CLI against the intended database.
 
-## Keycloak realm
-- Import `deploy/kustomize/base/keycloak-realm.json` into your cluster Keycloak before exercising authenticated endpoints or the UI sign-in button. The CLI bundled with the Keycloak pod works well:
-	- `kubectl -n mcm exec deploy/mcm-keycloak -- /opt/keycloak/bin/kcadm.sh config credentials --server http://localhost:8080 --realm master --user $KEYCLOAK_ADMIN --password $KEYCLOAK_ADMIN_PASSWORD`
-	- `kubectl -n mcm exec deploy/mcm-keycloak -- /opt/keycloak/bin/kcadm.sh create realms -f /opt/keycloak/data/import/keycloak-realm.json`
-- The realm now seeds a default `mcm-admin` user with the `admin` realm role and a temporary password (`ChangeMe123!`). Log into Keycloak after the import and set a permanent password before sharing the account.
-- When you tweak the realm JSON, rerun the second command to re-import so that the `profile`, `email`, and `roles` scopes continue to show up in the JWTs consumed by the API. The realm now registers the `/auth/callback` redirect and `/auth/logout` post-logout URIs required by the Keycloak button in the UI.
-- Override `KEYCLOAK_URL`, `KEYCLOAK_REALM`, `KEYCLOAK_CLIENT_ID`, and (optionally) `AUTH_SKIP_PATHS` via the dev/prod deployment patches to match your cluster DNS if you move Keycloak behind an ingress.
-- When Keycloak is reachable through a different public hostname (for example via ingress), set `KEYCLOAK_BROWSER_URL` or `KEYCLOAK_BROWSER_ISSUER_URL` so `/auth/login` redirects browsers to the correct DNS while keeping the in-cluster service name for server-to-server calls.
+```sh
+migrate -path db/migrations -database "$DATABASE_URL" version
+migrate -path db/migrations -database "$DATABASE_URL" up
+```
 
-## Browser login
-- The landing page exposes a **Sign in** button that sends the browser through the Keycloak authorization code + PKCE flow. Successful logins store the ID token in the `mcm_session` HTTP-only cookie so that subsequent API requests include the same identity information as bearer tokens.
-- Configure the hostname used for that redirect with `KEYCLOAK_BROWSER_URL` (base URL) or `KEYCLOAK_BROWSER_ISSUER_URL` (full issuer with `/realms/<name>`). If neither is set, the service falls back to `KEYCLOAK_URL`/`KEYCLOAK_ISSUER_URL`.
-- `/auth/logout` clears the cookie and redirects through Keycloak's logout endpoint. Because logout accepts POST requests, the header button renders a small form—use it instead of manually crafting the URL.
+Back up existing databases before upgrading. Several versions of the initial
+SQL circulated under version 1. Migration 0002 supports both the checked-in
+schema and the earlier layout with `full_name` and no resource tables.
+It preserves legacy email and team audit data, uses existing names as
+usernames, and initializes missing course timestamps from creation time.
+Existing courses without an active flag become active. Check these values
+before opening enrollment.
 
+Old resources have no recorded owner. Their `owner_id` remains NULL (zero in
+Go) until ownership can be established. The down migration refuses to discard
+known owners and retains the compatibility repairs. Restore the backup if
+the exact historical schema is needed. Add new numbered migrations for
+future changes and update the application version check and migration tests.
+
+## Keycloak and browser login
+
+Set `KEYCLOAK_URL`, `KEYCLOAK_REALM` (defaults to `mcm`) and
+`KEYCLOAK_CLIENT_ID`. Alternatively set `KEYCLOAK_ISSUER_URL` to the full realm
+issuer. If the browser uses a different hostname, set `KEYCLOAK_BROWSER_URL`
+or `KEYCLOAK_BROWSER_ISSUER_URL`. Register the appropriate `/auth/callback`
+and logout redirect URLs in the client.
+
+The deployment mounts the [development realm](deploy/kustomize/base/keycloak-realm.json)
+for startup import. Check existing realms separately. The sample includes a
+temporary administrator password and development origins. Replace those
+before shared use. Registration and email verification are enabled. SMTP,
+student and professor roles, and automatic local profile creation still need
+configuration or implementation. Without a local professor profile, an
+administrator must assign the primary instructor after course creation.
+
+Browser login uses authorization code flow with PKCE and an HTTP-only
+`mcm_session` cookie. Sign out via POST to `/auth/logout`. The API also
+accepts bearer tokens. Health probes are `/livez` and `/readyz`.
+
+See the [deployment guide](deploy/kustomize/README.md) for Minikube and
+production template limitations.

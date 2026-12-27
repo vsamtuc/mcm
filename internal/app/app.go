@@ -22,7 +22,7 @@ import (
 
 const (
 	// expectedSchemaVersion is the schema version this executable expects the database to be at.
-	expectedSchemaVersion int64 = 1
+	expectedSchemaVersion int64 = 2
 
 	// schemaCheckTimeout is the maximum time to wait for the database schema verification.
 	schemaCheckTimeout = 5 * time.Second
