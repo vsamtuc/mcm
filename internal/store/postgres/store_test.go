@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
@@ -28,7 +29,7 @@ func TestStoreCRUD(t *testing.T) {
 	profID := seedProfessor(t, db)
 	store := New(db)
 
-	created, err := store.CreateCourse(ctx, course.CreateCourseInput{
+	created, err := store.CreateCourse(ctx, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour),
 		Code:  "CSC101",
 		Title: "Distributed Systems",
 		Term:  "Fall 2025",
@@ -134,7 +135,7 @@ func openDB(t *testing.T, dsn string) *sql.DB {
 
 func applyMigrations(t *testing.T, db *sql.DB) {
 	t.Helper()
-	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql")
+	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql", "0003_enrollment.up.sql")
 }
 
 func applyFiles(t *testing.T, db *sql.DB, files ...string) {
@@ -186,7 +187,7 @@ func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
  INSERT INTO course_enrollments (course_id,student_id) VALUES (1,1);`); err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db, "0002_resource_ownership.up.sql")
+	applyFiles(t, db, "0002_resource_ownership.up.sql", "0003_enrollment.up.sql")
 	store := New(db)
 	seedProfessor(t, db)
 	students, err := store.ListStudents(ctx)
@@ -288,4 +289,61 @@ func TestConcurrentFirstAccess(t *testing.T) {
 	if err != nil || len(professors) != 1 || professors[0].Name != "alex" || professors[0].KeycloakID != subject {
 		t.Fatalf("professors %v %v", professors, err)
 	}
+}
+
+func TestEnrollmentWindow(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := context.Background()
+	pg := testpg.Start(ctx, t)
+	db := openDB(t, pg.ConnURI())
+	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql")
+	if _, err := db.Exec(`INSERT INTO courses (code,title,term,add_drop_deadline,team_lock_date) VALUES ('TEST','Test','Fall',NOW(),NOW())`); err != nil {
+		t.Fatal(err)
+	}
+	applyFiles(t, db, "0003_enrollment.up.sql")
+	s := New(db)
+	const sub = "00000000-0000-0000-0000-000000000022"
+	if err := s.EnsureStudent(ctx, sub, "alex"); err != nil {
+		t.Fatal(err)
+	}
+	id, err := s.FindStudentIDBySubject(ctx, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetSelfEnrollment(ctx, 1, id, true); !errors.Is(err, course.ErrEnrollmentClosed) {
+		t.Fatalf("old deadline: %v", err)
+	}
+	future := time.Now().Add(time.Hour)
+	if _, err = s.UpdateCourse(ctx, 1, course.UpdateCourseInput{AddDropDeadline: &future}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err = s.SetSelfEnrollment(ctx, 1, id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list, err := s.CourseRoster(ctx, 1)
+	if err != nil || len(list) != 1 || list[0].Username != "alex" {
+		t.Fatalf("roster %v: %v", list, err)
+	}
+	active := false
+	if _, err = s.UpdateCourse(ctx, 1, course.UpdateCourseInput{Active: &active}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetSelfEnrollment(ctx, 1, id, false); !errors.Is(err, course.ErrEnrollmentClosed) {
+		t.Fatalf("inactive: %v", err)
+	}
+	active = true
+	if _, err = s.UpdateCourse(ctx, 1, course.UpdateCourseInput{Active: &active}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetSelfEnrollment(ctx, 1, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if mine, err := s.StudentCourses(ctx, id); err != nil || len(mine) != 0 {
+		t.Fatalf("courses %v: %v", mine, err)
+	}
+	applyFiles(t, db, "0003_enrollment.down.sql")
 }

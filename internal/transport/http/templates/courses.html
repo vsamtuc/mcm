@@ -1,104 +1,76 @@
-{{define "courses"}}
-  {{template "layout" .}}
+{{define "courses"}}{{template "layout" .}}{{end}}
+{{define "courses_content"}}
+<section class="space-y-6">
+  <h1 class="text-3xl font-bold">Manage courses</h1>
+  {{if .Error}}<div role="alert" class="alert alert-error">{{.Error}}</div>{{end}}
+  <div class="rounded-box bg-base-100 divide-y divide-base-300 shadow-sm">
+    {{range .Courses}}
+      <a class="flex items-center justify-between gap-4 p-5 hover:bg-base-200" href="/courses/{{.ID}}">
+        <div><strong>{{.Code}} · {{.Title}}</strong><p>{{.Term}} · {{template "deadline" .}}</p></div>
+        <span class="badge">{{if .Active}}Active{{else}}Inactive{{end}}</span>
+      </a>
+    {{else}}<p class="p-5">You have no courses to manage yet.</p>{{end}}
+  </div>
+  <form method="post" action="/courses" class="bg-base-100 rounded-box p-6 space-y-4 shadow-sm">
+    <h2 class="text-xl font-semibold">Create course</h2>
+    {{template "fields"}}
+    <button class="btn btn-primary">Create course</button>
+  </form>
+</section>
 {{end}}
 
-{{define "courses_content"}}
-<section class="space-y-6" hx-boost="true">
-  <header class="flex items-center justify-between gap-4">
-    <div>
-      <p class="text-sm text-base-content/60">Course management</p>
-      <h1 class="text-2xl font-semibold">Courses</h1>
-    </div>
-    <a class="btn btn-ghost" href="/">Back to dashboard</a>
-  </header>
+{{define "deadline"}}Add/drop ends {{.AddDropDeadline.UTC.Format "02 Jan 2006, 15:04 UTC"}}{{end}}
 
-  {{if .Error}}
-    <div class="alert alert-error">
-      <span>{{.Error}}</span>
-    </div>
-  {{end}}
+{{define "fields"}}
+<div class="grid sm:grid-cols-2 gap-4">
+  <label>Course code<input class="input input-bordered w-full" name="code" maxlength="16" required value="{{if .}}{{.Code}}{{end}}"></label>
+  <label>Title<input class="input input-bordered w-full" name="title" required value="{{if .}}{{.Title}}{{end}}"></label>
+  <label>Term<input class="input input-bordered w-full" name="term" maxlength="16" required value="{{if .}}{{.Term}}{{end}}"></label>
+  <label>Add/drop deadline (UTC)<input type="datetime-local" class="input input-bordered w-full" name="add_drop_deadline" required value="{{if .}}{{.AddDropDeadline.UTC.Format "2006-01-02T15:04"}}{{end}}"></label>
+</div>
+{{end}}
 
-  <div class="grid gap-6 lg:grid-cols-3">
-    <form class="card bg-base-100 shadow-xl lg:col-span-1" method="post" action="/courses">
-      <div class="card-body space-y-3">
-        <h2 class="card-title">Create course</h2>
-        <label class="form-control w-full">
-          <div class="label"><span class="label-text">Code</span></div>
-          <input name="code" type="text" class="input input-bordered w-full" placeholder="CSC 482" required>
-        </label>
-        <label class="form-control w-full">
-          <div class="label"><span class="label-text">Title</span></div>
-          <input name="title" type="text" class="input input-bordered w-full" placeholder="Distributed Systems" required>
-        </label>
-        <label class="form-control w-full">
-          <div class="label"><span class="label-text">Term</span></div>
-          <input name="term" type="text" class="input input-bordered w-full" placeholder="Fall 2024" required>
-        </label>
-        <button class="btn btn-primary w-full" type="submit">Create course</button>
-      </div>
+{{define "detail_content"}}
+<section class="space-y-6">
+  <a class="link" href="/courses">All managed courses</a>
+  <h1 class="text-3xl font-bold">{{.Title}}</h1>
+  <form method="post" action="/courses/{{.Course.ID}}" class="bg-base-100 rounded-box p-6 space-y-4 shadow-sm">
+    {{template "fields" .Course}}
+    <label>Status
+      <select class="select select-bordered" name="active">
+        <option value="true" {{if .Course.Active}}selected{{end}}>Active</option>
+        <option value="false" {{if not .Course.Active}}selected{{end}}>Inactive</option>
+      </select>
+    </label>
+    <button class="btn btn-primary">Save changes</button>
+  </form>
+  <div class="bg-base-100 rounded-box p-6 space-y-4 shadow-sm">
+    <h2 class="text-xl font-semibold">Students ({{len .Roster}})</h2>
+    {{range .Roster}}
+      <form class="flex justify-between items-center" method="post" action="/courses/{{$.Course.ID}}/students/remove">
+        <span>{{.Username}} · #{{.StudentID}}{{if .UniversityID}} · {{.UniversityID}}{{end}}</span>
+        <button class="btn btn-sm btn-outline" name="student_id" value="{{.StudentID}}">Remove</button>
+      </form>
+    {{else}}<p>No students enrolled.</p>{{end}}
+    <form method="post" action="/courses/{{.Course.ID}}/students/add" class="flex flex-wrap gap-2">
+      <label>MCM student ID <input class="input input-bordered w-28" type="number" min="1" name="student_id" required></label>
+      <button class="btn">Add student</button>
     </form>
-
-    <div class="lg:col-span-2 space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="font-semibold text-lg">Existing courses</h3>
-        <span class="text-sm text-base-content/60">Add or remove instructors</span>
-      </div>
-      <div class="overflow-x-auto card bg-base-100 shadow-xl">
-        <div class="card-body p-0">
-          <table class="table table-zebra">
-            <thead>
-              <tr>
-                <th>Code</th>
-                <th>Title</th>
-                <th>Term</th>
-                <th>Instructors</th>
-                <th class="text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {{if not .Courses}}
-                <tr>
-                  <td colspan="5" class="text-center text-base-content/60">No courses yet. Create one to get started.</td>
-                </tr>
-              {{end}}
-              {{range .Courses}}
-                <tr>
-                  <td class="font-mono text-sm">{{.Code}}</td>
-                  <td>{{.Title}}</td>
-                  <td>{{.Term}}</td>
-                  <td>
-                    {{if .Instructors}}
-                      <div class="flex flex-wrap gap-2">
-                        {{range .Instructors}}
-                          <span class="badge badge-outline">#{{.ProfessorID}} · {{.Role}}</span>
-                        {{end}}
-                      </div>
-                    {{else}}
-                      <span class="text-base-content/60 text-sm">None</span>
-                    {{end}}
-                  </td>
-                  <td>
-                    <div class="flex flex-col gap-2 items-end">
-                      <form class="flex gap-2 items-center" method="post" action="/courses/{{.ID}}/instructors">
-                        <input type="hidden" name="action" value="add">
-                        <input name="professor_id" type="number" min="1" placeholder="Prof ID" class="input input-bordered input-sm w-28" required>
-                        <input name="role" type="text" placeholder="Role" class="input input-bordered input-sm w-28" value="assistant">
-                        <button class="btn btn-sm btn-primary" type="submit">Add</button>
-                      </form>
-                      {{range .Instructors}}
-                        <form method="post" action="/courses/{{$.ID}}/instructors/{{.ProfessorID}}/remove">
-                          <button class="btn btn-xs btn-outline" type="submit">Remove #{{.ProfessorID}}</button>
-                        </form>
-                      {{end}}
-                    </div>
-                  </td>
-                </tr>
-              {{end}}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+    <p class="text-sm">Staff can change the roster even when enrollment is closed.</p>
+  </div>
+  <div class="bg-base-100 rounded-box p-6 space-y-4 shadow-sm">
+    <h2 class="text-xl font-semibold">Instructors</h2>
+    {{range .Course.Instructors}}
+      <form class="flex justify-between items-center" method="post" action="/courses/{{$.Course.ID}}/instructors/{{.ProfessorID}}/remove">
+        <span>Professor #{{.ProfessorID}} · {{.Role}}</span>
+        <button class="btn btn-sm btn-outline">Remove</button>
+      </form>
+    {{else}}<p>No instructors assigned.</p>{{end}}
+    <form method="post" action="/courses/{{.Course.ID}}/instructors" class="flex flex-wrap gap-2">
+      <label>MCM professor ID <input class="input input-bordered w-28" type="number" min="1" name="professor_id" required></label>
+      <select aria-label="Instructor role" class="select select-bordered" name="role"><option value="primary">Primary</option><option value="assistant">Assistant</option></select>
+      <button class="btn">Add instructor</button>
+    </form>
   </div>
 </section>
 {{end}}

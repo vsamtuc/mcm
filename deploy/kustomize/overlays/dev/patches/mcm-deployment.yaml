@@ -20,5 +20,3 @@ spec:
               value: mcm
             - name: KEYCLOAK_CLIENT_ID
               value: mcm
-            - name: AUTH_SKIP_PATHS
-              value: "/, /ui/activity"

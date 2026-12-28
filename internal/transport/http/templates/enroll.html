@@ -1,22 +1,26 @@
-{{define "enroll"}}
-  {{template "layout" .}}
-{{end}}
-
+{{define "enroll"}}{{template "layout" .}}{{end}}
 {{define "enroll_content"}}
 <section class="space-y-6">
-  <header class="flex items-center justify-between gap-4">
-    <div>
-      <p class="text-sm text-base-content/60">Student enrollment</p>
-      <h1 class="text-2xl font-semibold">Enroll in courses</h1>
-    </div>
-    <a class="btn btn-ghost" href="/">Back to dashboard</a>
-  </header>
-
-  <div class="card bg-base-100 shadow-xl">
-    <div class="card-body space-y-3">
-      <h2 class="card-title">Enrollment coming soon</h2>
-      <p class="text-base-content/70">You will be able to browse available courses and request enrollment from this page.</p>
-    </div>
-  </div>
+  <h1 class="text-3xl font-bold">Enroll in courses</h1>
+  <p>Enrollment is free. You can enroll or withdraw while a course is active and before its add/drop deadline.</p>
+  <h2 class="text-xl font-semibold">My courses ({{len .Courses}})</h2>
+  {{range .Courses}}
+    <form method="post" action="/enroll/{{.ID}}/withdraw" class="flex flex-wrap justify-between items-center gap-4 rounded-box bg-base-100 p-5 shadow-sm">
+      {{template "summary" .}}
+      {{if .EnrollmentOpen $.Now}}<button class="btn btn-outline">Withdraw</button>
+      {{else}}<span class="badge">{{if .Active}}Add/drop closed{{else}}Inactive{{end}}</span>{{end}}
+    </form>
+  {{else}}<p>You haven’t enrolled in any courses yet.</p>{{end}}
+  <h2 class="text-xl font-semibold">Available courses</h2>
+  {{range .Available}}
+    <form method="post" action="/enroll/{{.ID}}/join" class="flex flex-wrap justify-between items-center gap-4 rounded-box bg-base-100 p-5 shadow-sm">
+      {{template "summary" .}}
+      <button class="btn btn-primary">Enroll</button>
+    </form>
+  {{else}}<p>No other courses are open for enrollment.</p>{{end}}
 </section>
+{{end}}
+
+{{define "summary"}}
+<div><strong>{{.Code}} · {{.Title}}</strong><p>{{.Term}} · {{template "deadline" .}}</p></div>
 {{end}}

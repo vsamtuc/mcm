@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	appservice "github.com/vsamtuc/mcm/internal/service"
 	memorystore "github.com/vsamtuc/mcm/internal/store/memory"
@@ -179,7 +180,7 @@ func TestCoursesTrailingSlashRedirects(t *testing.T) {
 func TestCourseHandlerCreateCourseRequiresAuth(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestCourseHandler()
-	req := httptest.NewRequest(http.MethodPost, "/api/courses", strings.NewReader(`{"code":"CS101","title":"Intro","term":"Fall"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/courses", strings.NewReader(`{"code":"CS101","title":"Intro","term":"Fall","add_drop_deadline":"2035-09-10T12:00:00Z"}`))
 	rec := httptest.NewRecorder()
 	h.createCourse(rec, req)
 	if rec.Code != http.StatusUnauthorized {
@@ -190,7 +191,7 @@ func TestCourseHandlerCreateCourseRequiresAuth(t *testing.T) {
 func TestCourseHandlerCreateCourseRequiresPrivilegedRole(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestCourseHandler()
-	req := httptest.NewRequest(http.MethodPost, "/api/courses", strings.NewReader(`{"code":"CS101","title":"Intro","term":"Fall"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/courses", strings.NewReader(`{"code":"CS101","title":"Intro","term":"Fall","add_drop_deadline":"2035-09-10T12:00:00Z"}`))
 	req = req.WithContext(auth.WithUser(req.Context(), auth.User{Roles: []string{"user"}}))
 	rec := httptest.NewRecorder()
 	h.createCourse(rec, req)
@@ -202,7 +203,7 @@ func TestCourseHandlerCreateCourseRequiresPrivilegedRole(t *testing.T) {
 func TestCourseHandlerCreateCourseAdminSuccess(t *testing.T) {
 	t.Parallel()
 	h, _ := newTestCourseHandler()
-	req := httptest.NewRequest(http.MethodPost, "/api/courses", strings.NewReader(`{"code":"CS101","title":"Intro","term":"Fall"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/courses", strings.NewReader(`{"code":"CS101","title":"Intro","term":"Fall","add_drop_deadline":"2035-09-10T12:00:00Z"}`))
 	req = req.WithContext(auth.WithUser(req.Context(), auth.User{Roles: []string{"ADMIN"}}))
 	rec := httptest.NewRecorder()
 	h.createCourse(rec, req)
@@ -222,7 +223,7 @@ func TestCourseHandlerAddInstructorAdmin(t *testing.T) {
 	t.Parallel()
 	h, store := newTestCourseHandler()
 	ctx := context.Background()
-	c, err := store.CreateCourse(ctx, course.CreateCourseInput{Code: "CS100", Title: "Title", Term: "Fall"})
+	c, err := store.CreateCourse(ctx, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour), Code: "CS100", Title: "Title", Term: "Fall"})
 	if err != nil {
 		t.Fatalf("CreateCourse: %v", err)
 	}
@@ -247,7 +248,7 @@ func TestCourseHandlerRemoveInstructorRequiresPrimary(t *testing.T) {
 	h, store := newTestCourseHandler()
 	ctx := context.Background()
 	store.SeedProfessor("primary", 10)
-	c, err := store.CreateCourse(ctx, course.CreateCourseInput{
+	c, err := store.CreateCourse(ctx, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour),
 		Code:        "CS200",
 		Title:       "Title",
 		Term:        "Fall",

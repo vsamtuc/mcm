@@ -28,6 +28,8 @@ type Store interface {
 
 	FindStudentIDBySubject(ctx context.Context, subject string) (int64, error)
 	ListStudents(ctx context.Context) ([]course.Student, error)
+	SetSelfEnrollment(ctx context.Context, courseID, studentID int64, enrolled bool) error
+	CourseRoster(ctx context.Context, courseID int64) ([]course.RosterEntry, error)
 	StudentCourses(ctx context.Context, studentID int64) ([]course.Course, error)
 	EnrollStudent(ctx context.Context, courseID int64, studentID int64) error
 	UnenrollStudent(ctx context.Context, courseID int64, studentID int64) error

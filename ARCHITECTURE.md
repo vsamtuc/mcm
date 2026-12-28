@@ -93,9 +93,15 @@ actor, target, requested role, operation and outcome without credentials.
 
 A professor's role permits course creation. Course management also requires
 a primary instructor assignment to the specific course. Administrators can manage all courses.
-The service currently supports staff-managed enrollment. The student page
-is a placeholder. The next workflow is open self-enrollment in active courses
-within the add/drop period. Derive the student from the authenticated subject.
+Professors creating courses become primary instructors by default. Course
+managers can view rosters and add or remove students even outside the
+self-enrollment period. Student access uses the authenticated subject and
+requires an active course and a time strictly before its mandatory add/drop
+deadline for both enrollment and withdrawal. The store checks this rule
+while holding the course lock through the membership change. Closing a
+course preserves enrollments. The dashboard lists managed courses for
+staff and current memberships for students.
+
 Keep eligibility in the service so a course code, email whitelist or external
 vetting service can be introduced later. No such vetting is required today.
 

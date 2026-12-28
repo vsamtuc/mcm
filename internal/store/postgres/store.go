@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
@@ -30,10 +31,15 @@ func New(db *sql.DB) *Store {
 
 var _ store.Store = (*Store)(nil)
 
-const courseColumns = `id, code, title, term, active, created_at, updated_at`
+const courseColumns = `id, code, title, term, active, created_at, updated_at, add_drop_deadline`
 
 func (s *Store) ListCourses(ctx context.Context) ([]course.Course, error) {
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM courses ORDER BY id`, courseColumns))
+	return s.queryCourses(ctx, "ORDER BY id")
+}
+
+// queryCourses loads instructor assignments consistently for catalog and membership queries.
+func (s *Store) queryCourses(ctx context.Context, clause string, args ...any) ([]course.Course, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT "+courseColumns+" FROM courses "+clause, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -94,18 +100,15 @@ func (s *Store) CreateCourse(ctx context.Context, input course.CreateCourseInput
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var created course.Course
-	err = tx.QueryRowContext(ctx, fmt.Sprintf(`
-        INSERT INTO courses (code, title, term, add_drop_deadline, team_lock_date)
-        VALUES ($1, $2, $3, NOW(), NOW())
-        RETURNING %s`, courseColumns), input.Code, input.Title, input.Term).
-		Scan(&created.ID, &created.Code, &created.Title, &created.Term, &created.Active, &created.CreatedAt, &created.UpdatedAt)
+	var createdID int64
+	err = tx.QueryRowContext(ctx, `INSERT INTO courses (code,title,term,add_drop_deadline)
+ VALUES ($1,$2,$3,$4) RETURNING id`, input.Code, input.Title, input.Term, input.AddDropDeadline).Scan(&createdID)
 	if err != nil {
 		return course.Course{}, mapPgError(err)
 	}
 
 	if len(input.Instructors) > 0 {
-		if err := insertInstructors(ctx, tx, created.ID, input.Instructors); err != nil {
+		if err := insertInstructors(ctx, tx, createdID, input.Instructors); err != nil {
 			return course.Course{}, mapPgError(err)
 		}
 	}
@@ -114,7 +117,7 @@ func (s *Store) CreateCourse(ctx context.Context, input course.CreateCourseInput
 		return course.Course{}, err
 	}
 
-	return s.GetCourse(ctx, created.ID)
+	return s.GetCourse(ctx, createdID)
 }
 
 func (s *Store) UpdateCourse(ctx context.Context, id int64, input course.UpdateCourseInput) (course.Course, error) {
@@ -144,6 +147,16 @@ func (s *Store) UpdateCourse(ctx context.Context, id int64, input course.UpdateC
 	if input.Term != nil {
 		assignments = append(assignments, fmt.Sprintf("term = $%d", idx))
 		args = append(args, *input.Term)
+		idx++
+	}
+	if input.Active != nil {
+		assignments = append(assignments, fmt.Sprintf("active = $%d", idx))
+		args = append(args, *input.Active)
+		idx++
+	}
+	if input.AddDropDeadline != nil {
+		assignments = append(assignments, fmt.Sprintf("add_drop_deadline = $%d", idx))
+		args = append(args, input.AddDropDeadline)
 		idx++
 	}
 	rowConfirmed := false
@@ -254,23 +267,7 @@ func (s *Store) ListProfessors(ctx context.Context) ([]course.Professor, error) 
 }
 
 func (s *Store) ProfessorCourses(ctx context.Context, professorID int64) ([]course.Course, error) {
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM courses WHERE id IN (SELECT course_id FROM course_instructors WHERE professor_id = $1) ORDER BY id`, courseColumns), professorID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var courses []course.Course
-	for rows.Next() {
-		c, err := scanCourse(rows)
-		if err != nil {
-			return nil, err
-		}
-		courses = append(courses, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return courses, nil
+	return s.queryCourses(ctx, `WHERE id IN (SELECT course_id FROM course_instructors WHERE professor_id=$1) ORDER BY id`, professorID)
 }
 
 func (s *Store) ListStudents(ctx context.Context) ([]course.Student, error) {
@@ -294,23 +291,7 @@ func (s *Store) ListStudents(ctx context.Context) ([]course.Student, error) {
 }
 
 func (s *Store) StudentCourses(ctx context.Context, studentID int64) ([]course.Course, error) {
-	rows, err := s.db.QueryContext(ctx, fmt.Sprintf(`SELECT %s FROM courses WHERE id IN (SELECT course_id FROM course_enrollments WHERE student_id = $1) ORDER BY id`, courseColumns), studentID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var courses []course.Course
-	for rows.Next() {
-		c, err := scanCourse(rows)
-		if err != nil {
-			return nil, err
-		}
-		courses = append(courses, c)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return courses, nil
+	return s.queryCourses(ctx, `WHERE id IN (SELECT course_id FROM course_enrollments WHERE student_id=$1) ORDER BY id`, studentID)
 }
 
 func (s *Store) EnrollStudent(ctx context.Context, courseID int64, studentID int64) error {
@@ -550,7 +531,7 @@ func insertInstructors(ctx context.Context, tx *sql.Tx, courseID int64, instruct
 
 func scanCourse(scanner interface{ Scan(dest ...any) error }) (course.Course, error) {
 	var c course.Course
-	if err := scanner.Scan(&c.ID, &c.Code, &c.Title, &c.Term, &c.Active, &c.CreatedAt, &c.UpdatedAt); err != nil {
+	if err := scanner.Scan(&c.ID, &c.Code, &c.Title, &c.Term, &c.Active, &c.CreatedAt, &c.UpdatedAt, &c.AddDropDeadline); err != nil {
 		return course.Course{}, err
 	}
 	return c, nil
@@ -593,11 +574,15 @@ func mapPgError(err error) error {
 	switch pgErr.Code {
 	case "23505":
 		if pgErr.ConstraintName == "courses_code_key" {
-			return fmt.Errorf("course code already exists: %w", err)
+			return course.ErrDuplicateCode
 		}
-		return fmt.Errorf("unique constraint violation: %w", err)
+		return errors.New("record already exists")
+	case "23514":
+		return errors.New("invalid course dates or values, check the team lock date")
+	case "22001":
+		return errors.New("field exceeds allowed length")
 	case "23503":
-		return fmt.Errorf("related record missing: %w", err)
+		return errors.New("related record missing")
 	default:
 		return err
 	}
@@ -655,4 +640,51 @@ func (s *Store) EnsureStudent(ctx context.Context, subject, username string) err
  SELECT $1::uuid,$2 WHERE NOT EXISTS (SELECT FROM students WHERE keycloak_id=$1)
  ON CONFLICT (keycloak_id) DO NOTHING`, subject, username)
 	return err
+}
+
+func (s *Store) CourseRoster(ctx context.Context, courseID int64) ([]course.RosterEntry, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT s.id,s.username,COALESCE(s.university_id,'')
+ FROM students s JOIN course_enrollments e ON e.student_id=s.id
+ WHERE e.course_id=$1 ORDER BY s.id`, courseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	roster := make([]course.RosterEntry, 0)
+	for rows.Next() {
+		var entry course.RosterEntry
+		if err := rows.Scan(&entry.StudentID, &entry.Username, &entry.UniversityID); err != nil {
+			return nil, err
+		}
+		roster = append(roster, entry)
+	}
+	return roster, rows.Err()
+}
+
+// Hold the course lock across the window check and membership change so that
+// concurrent course edits cannot close enrollment between the two operations.
+func (s *Store) SetSelfEnrollment(ctx context.Context, courseID, studentID int64, enrolled bool) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	c, err := scanCourse(tx.QueryRowContext(ctx, `SELECT `+courseColumns+` FROM courses WHERE id=$1 FOR UPDATE`, courseID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return course.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !c.EnrollmentOpen(time.Now()) {
+		return course.ErrEnrollmentClosed
+	}
+	query := `DELETE FROM course_enrollments WHERE course_id=$1 AND student_id=$2`
+	if enrolled {
+		query = `INSERT INTO course_enrollments(course_id,student_id) VALUES($1,$2) ON CONFLICT (course_id,student_id) DO NOTHING`
+	}
+	if _, err := tx.ExecContext(ctx, query, courseID, studentID); err != nil {
+		return mapPgError(err)
+	}
+	return tx.Commit()
 }

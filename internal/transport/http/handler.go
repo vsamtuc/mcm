@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/vsamtuc/mcm/pkg/application"
 	"github.com/vsamtuc/mcm/pkg/auth"
@@ -26,12 +25,6 @@ type navLink struct {
 	AllowedRoles []string
 }
 
-type teamSummary struct {
-	Course  string
-	Ready   string
-	Pending string
-}
-
 type indexPageData struct {
 	Title             string
 	BrandName         string
@@ -42,12 +35,13 @@ type indexPageData struct {
 	UserEmail         string
 	UserAvatar        string
 	UserAuthenticated bool
-	ActivityEndpoint  string
+	Staff, Student    bool
+	AcademicID        int64
+	Courses           []course.Course
 	AuthLoginURL      string
 	AuthLogoutURL     string
 	ContentTemplate   string
 	DevelMode         bool
-	TeamSummaries     []teamSummary
 }
 
 type authRegistrar interface {
@@ -59,8 +53,6 @@ func buildMenu(user *auth.User) []navLink {
 		{Label: "Dashboard", Href: "/"},
 		{Label: "Courses", Href: "/courses", AllowedRoles: []string{"professor"}},
 		{Label: "Enroll", Href: "/enroll", AllowedRoles: []string{"student"}},
-		{Label: "Teams", Href: "#teams"},
-		{Label: "Approvals", Href: "#approvals"},
 	}
 	visible := make([]navLink, 0, len(links))
 	for _, link := range links {
@@ -120,19 +112,33 @@ func NewMux(schemaReady func() bool, appSvc application.Service, authCfg AuthCon
 			http.NotFound(w, r)
 			return
 		}
-		if _, ok := auth.UserFrom(r.Context()); !ok {
+		user, ok := auth.UserFrom(r.Context())
+		if !ok {
 			http.Redirect(w, r, LoginPath, http.StatusFound)
 			return
 		}
 		data := defaultIndexPageData(devMode)
-		if user, ok := auth.UserFrom(r.Context()); ok {
-			applyUserToIndex(&data, user)
+		applyUserToIndex(&data, user)
+		profileID, loadErr := appSvc.MyAcademicID(r.Context())
+		if loadErr != nil {
+			handleCourseError(w, loadErr)
+			return
+		}
+		data.AcademicID = profileID
+		if data.Staff {
+			data.Courses, loadErr = appSvc.ManagedCourses(r.Context())
+		} else if data.Student {
+			data.Courses, loadErr = appSvc.MyCourses(r.Context())
+		}
+		if loadErr != nil {
+			handleCourseError(w, loadErr)
+			return
 		}
 		renderTemplate(w, "index", data)
 	})
 	mux.HandleFunc("/courses", uiCourses.handleRoot)
 	mux.HandleFunc("/courses/", uiCourses.handleRoutes)
-	mux.HandleFunc("/enroll", uiEnroll.handleRoot)
+	mux.HandleFunc("GET /enroll", uiEnroll.handleRoot)
 	mux.HandleFunc("/livez", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
@@ -149,19 +155,8 @@ func NewMux(schemaReady func() bool, appSvc application.Service, authCfg AuthCon
 	mux.HandleFunc("/hello", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(greet.Hello("world")))
 	})
-	mux.HandleFunc("/ui/activity", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		now := time.Now().Format(time.Kitchen)
-		fmt.Fprintf(w, `<div class="space-y-3">
-			<div class="alert alert-info">
-				<span>%s · 14 new students joined CSC 482.</span>
-			</div>
-			<div class="alert alert-success">
-				<span>%s · Team "Blue Orion" finalized roster.</span>
-			</div>
-		</div>`, now, now)
-	})
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	registerEnrollmentRoutes(mux, uiCourses)
+	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case LoginPath, LogoutPath, CallbackPath, "/readyz", "/livez":
 		default:
@@ -178,27 +173,21 @@ func NewMux(schemaReady func() bool, appSvc application.Service, authCfg AuthCon
 			}
 		}
 		mux.ServeHTTP(w, r)
-	}), nil
+	})), nil
 }
 
 func defaultIndexPageData(devMode bool) indexPageData {
 	return indexPageData{
-		Title:            "Multiuser Cluster Manager",
-		BrandName:        "MCM",
-		BrandInitials:    "M",
-		BrandTagline:     "Student cloud for team projects",
-		UserLabel:        "Sign in",
-		AuthLoginURL:     LoginPath,
-		AuthLogoutURL:    LogoutPath,
-		ContentTemplate:  "index_content",
-		DevelMode:        devMode,
-		ActivityEndpoint: "/ui/activity",
-		Menu:             buildMenu(nil),
-		TeamSummaries: []teamSummary{
-			{Course: "CSC 482", Ready: "11", Pending: "2"},
-			{Course: "CS 544", Ready: "9", Pending: "5"},
-			{Course: "EE 201", Ready: "14", Pending: "1"},
-		},
+		Title:           "Multiuser Cluster Manager",
+		BrandName:       "MCM",
+		BrandInitials:   "M",
+		BrandTagline:    "Student cloud for team projects",
+		UserLabel:       "Sign in",
+		AuthLoginURL:    LoginPath,
+		AuthLogoutURL:   LogoutPath,
+		ContentTemplate: "index_content",
+		DevelMode:       devMode,
+		Menu:            buildMenu(nil),
 	}
 }
 
@@ -207,6 +196,8 @@ func applyUserToIndex(data *indexPageData, user auth.User) {
 		return
 	}
 	data.UserAuthenticated = true
+	data.Staff = isProfessor(user)
+	data.Student = isStudent(user)
 	data.UserLabel = userDisplayName(user)
 	data.UserEmail = user.Email
 	data.UserAvatar = userInitials(user)
@@ -304,8 +295,7 @@ type enrollPageHandler struct {
 
 type coursesPageData struct {
 	indexPageData
-	Courses []course.Course
-	Error   string
+	Error string
 }
 
 func (h *enrollPageHandler) handleRoot(w http.ResponseWriter, r *http.Request) {
@@ -330,7 +320,7 @@ func (h *enrollPageHandler) handleRoot(w http.ResponseWriter, r *http.Request) {
 	data.Title = "Enroll in courses"
 	data.ContentTemplate = "enroll_content"
 	applyUserToIndex(&data, user)
-	renderTemplate(w, "enroll", data)
+	h.renderEnrollment(w, r, data)
 }
 
 func (h *coursePageHandler) handleRoot(w http.ResponseWriter, r *http.Request) {
@@ -410,7 +400,12 @@ func (h *coursePageHandler) createCourse(w http.ResponseWriter, r *http.Request)
 		h.renderCourses(w, r, "invalid form data")
 		return
 	}
-	input := course.CreateCourseInput{
+	deadline, err := formDeadline(r)
+	if err != nil {
+		h.renderCourses(w, r, err.Error())
+		return
+	}
+	input := course.CreateCourseInput{AddDropDeadline: deadline,
 		Code:  strings.TrimSpace(r.FormValue("code")),
 		Title: strings.TrimSpace(r.FormValue("title")),
 		Term:  strings.TrimSpace(r.FormValue("term")),
@@ -468,12 +463,13 @@ func (h *coursePageHandler) renderCourses(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ctx := auth.WithUser(r.Context(), user)
-	courses, err := h.service.ListCourses(ctx)
+	courses, err := h.service.ManagedCourses(ctx)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	data := coursesPageData{indexPageData: defaultIndexPageData(h.devel), Courses: courses, Error: errMsg}
+	data := coursesPageData{indexPageData: defaultIndexPageData(h.devel), Error: errMsg}
+	data.Courses = courses
 	data.ContentTemplate = "courses_content"
 	applyUserToIndex(&data.indexPageData, user)
 	renderTemplate(w, "courses", data)
@@ -668,6 +664,8 @@ func handleCourseError(w http.ResponseWriter, err error) {
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, nil)
+	case errors.Is(err, course.ErrEnrollmentClosed), errors.Is(err, course.ErrDuplicateCode):
+		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, course.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, course.ErrUnauthenticated):

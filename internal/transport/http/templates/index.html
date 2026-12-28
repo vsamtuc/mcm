@@ -1,19 +1,22 @@
-{{define "index"}}
-  {{template "layout" .}}
-{{end}}
-
+{{define "index"}}{{template "layout" .}}{{end}}
 {{define "index_content"}}
 <section class="space-y-6">
-  <article class="card bg-base-100 shadow-xl">
-    <div class="card-body space-y-3">
-      <div class="flex items-center justify-between">
-        <div>
-          <p class="text-sm text-base-content/60">Welcome</p>
-          <h1 class="text-2xl font-semibold">Multiuser Cluster Manager</h1>
-        </div>
-      </div>
-      <p class="text-base-content/70">Use the navigation above to manage courses or enroll as a student. New dashboards will land here once real data is available.</p>
+  <h1 class="text-3xl font-bold">Welcome, {{.UserLabel}}</h1>
+  {{if .AcademicID}}<p>MCM {{if .Staff}}professor{{else}}student{{end}} ID <strong>{{.AcademicID}}</strong></p>{{end}}
+  {{if or .Staff .Student}}
+    <div class="flex flex-wrap gap-4 items-center justify-between">
+      <h2 class="text-xl font-semibold">{{if .Staff}}Courses you manage{{else}}My courses{{end}} ({{len .Courses}})</h2>
+      {{if .Staff}}<a class="btn btn-primary" href="/courses">Manage courses</a>
+      {{else}}<a class="btn btn-primary" href="/enroll">Manage enrollment</a>{{end}}
     </div>
-  </article>
+    <div class="grid md:grid-cols-2 gap-4">
+      {{range .Courses}}
+        <a class="rounded-box bg-base-100 p-6 shadow-sm hover:bg-base-200" href="{{if $.Staff}}/courses/{{.ID}}{{else}}/enroll{{end}}">
+          {{template "summary" .}}
+          {{if not .Active}}<span class="badge">Inactive</span>{{end}}
+        </a>
+      {{else}}<p>{{if .Staff}}No courses to manage yet.{{else}}You haven’t enrolled in any courses yet.{{end}}</p>{{end}}
+    </div>
+  {{else}}<p>Contact an administrator for access to courses.</p>{{end}}
 </section>
 {{end}}

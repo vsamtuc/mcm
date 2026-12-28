@@ -46,6 +46,21 @@ func (s *Service) EnsureProfile(ctx context.Context) error {
 	}
 }
 
+// MyAcademicID returns the caller's professor or student number, or zero for accounts without a profile.
+func (s *Service) MyAcademicID(ctx context.Context) (int64, error) {
+	u, ok := auth.UserFrom(ctx)
+	if !ok {
+		return 0, course.ErrUnauthenticated
+	}
+	if u.HasRole("professor") {
+		return s.store.FindProfessorIDBySubject(ctx, u.Subject)
+	}
+	if u.IsStudent() {
+		return s.currentStudent(ctx)
+	}
+	return 0, nil
+}
+
 // Return error if current user is not an admin.
 func requireAdmin(ctx context.Context) error {
 	user, ok := auth.UserFrom(ctx)
@@ -104,11 +119,18 @@ func (s *Service) CreateCourse(ctx context.Context, input course.CreateCourseInp
 	if !user.HasAnyRole("admin", "professor") {
 		return course.Course{}, course.ErrForbidden
 	}
-	// Link an existing professor profile when the creation form omits instructors.
-	if !user.HasRole("admin") && len(input.Instructors) == 0 && user.Subject != "" {
+	// Link an existing professor profile as primary so the creator can manage the course.
+	if user.HasRole("professor") && user.Subject != "" && (!user.HasRole("admin") || len(input.Instructors) == 0) {
 		id, err := s.store.FindProfessorIDBySubject(ctx, user.Subject)
 		if err == nil {
-			input.Instructors = []course.Instructor{{ProfessorID: id, Role: "primary"}}
+			own := course.Instructor{ProfessorID: id, Role: "primary"}
+			instructors := []course.Instructor{own}
+			for _, inst := range input.Instructors {
+				if inst.ProfessorID != id {
+					instructors = append(instructors, inst)
+				}
+			}
+			input.Instructors = instructors
 		} else if !errors.Is(err, course.ErrNotFound) {
 			return course.Course{}, err
 		}
@@ -400,3 +422,54 @@ func (s *Service) requireStudentOrAdmin(ctx context.Context, id int64) error {
 }
 
 var _ application.Service = (*Service)(nil)
+
+func (s *Service) ManagedCourses(ctx context.Context) ([]course.Course, error) {
+	u, ok := auth.UserFrom(ctx)
+	if !ok {
+		return nil, course.ErrUnauthenticated
+	}
+	if u.HasRole("admin") {
+		return s.store.ListCourses(ctx)
+	}
+	if !u.HasRole("professor") {
+		return nil, course.ErrForbidden
+	}
+	id, err := s.store.FindProfessorIDBySubject(ctx, u.Subject)
+	if err != nil {
+		return nil, err
+	}
+	all, err := s.store.ListCourses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	managed := make([]course.Course, 0)
+	for _, c := range all {
+		if isPrimaryInstructor(c.Instructors, id) {
+			managed = append(managed, c)
+		}
+	}
+	return managed, nil
+}
+
+func (s *Service) MyCourses(ctx context.Context) ([]course.Course, error) {
+	id, err := s.currentStudent(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.store.StudentCourses(ctx, id)
+}
+
+func (s *Service) SetMyEnrollment(ctx context.Context, courseID int64, enrolled bool) error {
+	id, err := s.currentStudent(ctx)
+	if err != nil {
+		return err
+	}
+	return s.store.SetSelfEnrollment(ctx, courseID, id, enrolled)
+}
+
+func (s *Service) CourseRoster(ctx context.Context, courseID int64) ([]course.RosterEntry, error) {
+	if err := s.requireCourseManager(ctx, courseID); err != nil {
+		return nil, err
+	}
+	return s.store.CourseRoster(ctx, courseID)
+}

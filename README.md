@@ -2,7 +2,7 @@
 
 MCM manages courses, teams and access to shared infrastructure. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the application boundaries, open
-enrollment plan and proposed resource drivers.
+enrollment and proposed resource drivers.
 
 ## Local development
 
@@ -21,15 +21,33 @@ development machine.
 ```sh
 curl -fsS http://localhost:8080/readyz
 curl -fsS -H 'Content-Type: application/json' \
-  -d '{"code":"CS101","title":"Introduction","term":"Fall"}' \
+  -d '{"code":"CS101","title":"Introduction","term":"Fall","add_drop_deadline":"2030-10-10T12:00:00Z"}' \
   http://localhost:8080/api/courses
 curl -fsS -H 'X-MCM-Dev-User: sub=demo&roles=student' \
   http://localhost:8080/api/courses
 ```
 
-The browser UI supports creating and listing courses and managing instructors.
-The JSON API also supports reading, updating and deleting individual courses.
-Student enrollment, teams and resources are still under development.
+## Courses and enrollment
+
+Professors create courses at `/courses` and are assigned as primary
+instructors. Open a course to edit it, change its active status, assign
+instructors, or manage its roster. Administrators can manage all courses.
+Use the MCM professor or student number shown on the user's dashboard for
+manual assignments. Each user needs to sign in once to get a number.
+
+Students can enroll for free or withdraw at `/enroll` while the course
+is active and before its required add/drop deadline. The browser uses UTC.
+Closed courses stay on enrolled students' dashboards. Staff can still adjust
+the roster.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/courses` | Create with code, title, term and RFC 3339 `add_drop_deadline` |
+| PUT | `/api/courses/{id}` | Change supplied fields, including `active` and `add_drop_deadline` |
+| GET | `/api/me/courses` | List my enrollments |
+| PUT or DELETE | `/api/me/courses/{id}` | Enroll or withdraw as the signed-in student |
+| GET | `/api/courses/{id}/students` | View the roster as a course manager |
+| PUT or DELETE | `/api/courses/{id}/students/{studentID}` | Add or remove a student as a course manager |
 
 ## Checks
 
@@ -46,7 +64,7 @@ historical schema fixture from commit `d5c9da7`.
 ## Database migrations
 
 Outside development mode, MCM requires `DATABASE_URL` and a clean schema at
-**version 2**. The application checks this on startup. Run migrations
+**version 3**. The application checks this on startup. Run migrations
 separately using the [Kubernetes job](deploy/kustomize/README.md) or an
 installed golang-migrate CLI against the intended database.
 
@@ -62,6 +80,12 @@ It preserves legacy email and team audit data, uses existing names as
 usernames, and initializes missing course timestamps from creation time.
 Existing courses without an active flag become active. Check these values
 before opening enrollment.
+
+Migration 0003 preserves existing deadlines. Earlier versions set both the
+deadline and team lock to the creation time. The migration clears that
+placeholder team lock and allows courses without a scheduled team lock.
+Set a future deadline to reopen an existing course. If a team lock is set,
+the deadline cannot be later than that lock.
 
 Old resources have no recorded owner. Their `owner_id` remains NULL (zero in
 Go) until ownership can be established. The down migration refuses to discard

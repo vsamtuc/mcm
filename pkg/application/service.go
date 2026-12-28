@@ -14,6 +14,7 @@ type Service interface {
 
 	// EnsureProfile links the authenticated subject to its academic profile.
 	EnsureProfile(ctx context.Context) error
+	MyAcademicID(ctx context.Context) (int64, error)
 
 	// Manage users
 	ListProfessors(ctx context.Context) ([]course.Professor, error)
@@ -34,6 +35,10 @@ type Service interface {
 
 	// Students
 	ListStudents(ctx context.Context) ([]course.Student, error)
+	ManagedCourses(ctx context.Context) ([]course.Course, error)
+	MyCourses(ctx context.Context) ([]course.Course, error)
+	SetMyEnrollment(ctx context.Context, courseID int64, enrolled bool) error
+	CourseRoster(ctx context.Context, courseID int64) ([]course.RosterEntry, error)
 	StudentCourses(ctx context.Context, studentID int64) ([]course.Course, error)
 	EnrollStudentInCourse(ctx context.Context, courseID int64, studentID int64) (course.Course, error)
 	UnenrollStudentFromCourse(ctx context.Context, courseID int64, studentID int64) (course.Course, error)

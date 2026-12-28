@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	memorystore "github.com/vsamtuc/mcm/internal/store/memory"
 	"github.com/vsamtuc/mcm/pkg/auth"
@@ -15,7 +16,7 @@ import (
 func TestServiceCreateRequiresAuthentication(t *testing.T) {
 	st := &stubStore{}
 	svc := New(st)
-	if _, err := svc.CreateCourse(context.Background(), course.CreateCourseInput{Code: "CS101", Title: "Intro", Term: "Fall"}); !errors.Is(err, course.ErrUnauthenticated) {
+	if _, err := svc.CreateCourse(context.Background(), course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour), Code: "CS101", Title: "Intro", Term: "Fall"}); !errors.Is(err, course.ErrUnauthenticated) {
 		t.Fatalf("expected ErrUnauthenticated, got %v", err)
 	}
 	if st.createCalled {
@@ -27,7 +28,7 @@ func TestServiceCreateRequiresPrivilegedRole(t *testing.T) {
 	st := &stubStore{}
 	svc := New(st)
 	ctx := auth.WithUser(context.Background(), auth.User{Roles: []string{"user"}})
-	if _, err := svc.CreateCourse(ctx, course.CreateCourseInput{Code: "CS101", Title: "Intro", Term: "Fall"}); !errors.Is(err, course.ErrForbidden) {
+	if _, err := svc.CreateCourse(ctx, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour), Code: "CS101", Title: "Intro", Term: "Fall"}); !errors.Is(err, course.ErrForbidden) {
 		t.Fatalf("expected ErrForbidden, got %v", err)
 	}
 	if st.createCalled {
@@ -39,7 +40,7 @@ func TestServiceCreateAllowsAdmin(t *testing.T) {
 	st := &stubStore{}
 	svc := New(st)
 	ctx := auth.WithUser(context.Background(), auth.User{Roles: []string{"admin"}})
-	created, err := svc.CreateCourse(ctx, course.CreateCourseInput{Code: "CS101", Title: "Intro", Term: "Fall"})
+	created, err := svc.CreateCourse(ctx, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour), Code: "CS101", Title: "Intro", Term: "Fall"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -55,7 +56,7 @@ func TestAddCourseInstructorByAdmin(t *testing.T) {
 	st := memorystore.New()
 	svc := New(st)
 	ctx := auth.WithUser(context.Background(), auth.User{Roles: []string{"admin"}})
-	created, err := svc.CreateCourse(ctx, course.CreateCourseInput{Code: "CS101", Title: "Intro", Term: "Fall"})
+	created, err := svc.CreateCourse(ctx, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour), Code: "CS101", Title: "Intro", Term: "Fall"})
 	if err != nil {
 		t.Fatalf("CreateCourse() error = %v", err)
 	}
@@ -73,7 +74,7 @@ func TestAddCourseInstructorRequiresPrimaryInstructor(t *testing.T) {
 	st.SeedProfessor("primary-subject", 42)
 	svc := New(st)
 	adminCtx := auth.WithUser(context.Background(), auth.User{Roles: []string{"admin"}})
-	created, err := svc.CreateCourse(adminCtx, course.CreateCourseInput{
+	created, err := svc.CreateCourse(adminCtx, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour),
 		Code:        "CS201",
 		Title:       "Data Structures",
 		Term:        "Spring",
@@ -97,7 +98,7 @@ func TestAddCourseInstructorRejectsNonPrimaryInstructor(t *testing.T) {
 	st.SeedProfessor("assistant-subject", 51)
 	svc := New(st)
 	adminCtx := auth.WithUser(context.Background(), auth.User{Roles: []string{"admin"}})
-	created, err := svc.CreateCourse(adminCtx, course.CreateCourseInput{
+	created, err := svc.CreateCourse(adminCtx, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour),
 		Code:        "CS301",
 		Title:       "Algorithms",
 		Term:        "Fall",
@@ -117,7 +118,7 @@ func TestRemoveCourseInstructorByPrimary(t *testing.T) {
 	st.SeedProfessor("primary-subject", 61)
 	svc := New(st)
 	adminCtx := auth.WithUser(context.Background(), auth.User{Roles: []string{"admin"}})
-	created, err := svc.CreateCourse(adminCtx, course.CreateCourseInput{
+	created, err := svc.CreateCourse(adminCtx, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour),
 		Code:  "CS401",
 		Title: "Operating Systems",
 		Term:  "Winter",
@@ -300,7 +301,7 @@ func TestCourseManagementScope(t *testing.T) {
 	st.SeedProfessor("other", 2)
 	svc := New(st)
 	primary := auth.WithUser(context.Background(), auth.User{Subject: "primary", Roles: []string{"professor"}})
-	c, err := svc.CreateCourse(primary, course.CreateCourseInput{Code: "CS1", Title: "Intro", Term: "Fall"})
+	c, err := svc.CreateCourse(primary, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour), Code: "CS1", Title: "Intro", Term: "Fall"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +344,7 @@ func TestResourceOwnerScope(t *testing.T) {
 	st := memorystore.New()
 	svc := New(st)
 	ctx := auth.WithUser(context.Background(), auth.User{Roles: []string{"admin"}})
-	c, err := svc.CreateCourse(ctx, course.CreateCourseInput{Code: "CS1", Title: "Intro", Term: "Fall"})
+	c, err := svc.CreateCourse(ctx, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour), Code: "CS1", Title: "Intro", Term: "Fall"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -411,3 +412,10 @@ func (s *stubStore) StudentTeamIDs(ctx context.Context, courseID, studentID int6
 
 func (s *stubStore) EnsureProfessor(context.Context, string, string) error { return nil }
 func (s *stubStore) EnsureStudent(context.Context, string, string) error   { return nil }
+
+func (*stubStore) SetSelfEnrollment(context.Context, int64, int64, bool) error {
+	panic("unexpected enrollment")
+}
+func (*stubStore) CourseRoster(context.Context, int64) ([]course.RosterEntry, error) {
+	panic("unexpected roster")
+}

@@ -81,15 +81,20 @@ func (s *Store) CreateCourse(ctx context.Context, input course.CreateCourseInput
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for _, c := range s.courses {
+		if c.Code == input.Code {
+			return course.Course{}, course.ErrDuplicateCode
+		}
+	}
 	id := s.nextCourseID
 	s.nextCourseID++
 	now := time.Now()
 	c := course.Course{
-		ID:          id,
-		Code:        input.Code,
-		Title:       input.Title,
-		Term:        input.Term,
-		Active:      true,
+		ID:     id,
+		Code:   input.Code,
+		Title:  input.Title,
+		Term:   input.Term,
+		Active: true, AddDropDeadline: input.AddDropDeadline,
 		Instructors: append([]course.Instructor(nil), input.Instructors...),
 		CreatedAt:   now,
 		UpdatedAt:   now,
@@ -109,7 +114,18 @@ func (s *Store) UpdateCourse(ctx context.Context, id int64, input course.UpdateC
 		return course.Course{}, course.ErrNotFound
 	}
 	if input.Code != nil {
+		for _, other := range s.courses {
+			if other.ID != id && other.Code == *input.Code {
+				return course.Course{}, course.ErrDuplicateCode
+			}
+		}
 		c.Code = *input.Code
+	}
+	if input.Active != nil {
+		c.Active = *input.Active
+	}
+	if input.AddDropDeadline != nil {
+		c.AddDropDeadline = *input.AddDropDeadline
 	}
 	if input.Title != nil {
 		c.Title = *input.Title
@@ -151,6 +167,7 @@ func (s *Store) DeleteCourse(ctx context.Context, id int64) error {
 		return course.ErrNotFound
 	}
 	delete(s.courses, id)
+	delete(s.enrollments, id)
 	return nil
 }
 
@@ -254,6 +271,10 @@ func (s *Store) EnrollStudent(ctx context.Context, courseID int64, studentID int
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.enrollLocked(courseID, studentID)
+}
+
+func (s *Store) enrollLocked(courseID, studentID int64) error {
 	if _, ok := s.courses[courseID]; !ok {
 		return course.ErrNotFound
 	}
@@ -595,4 +616,39 @@ func (s *Store) EnsureStudent(ctx context.Context, subject, username string) err
 	s.nextStudentID++
 	s.students[id] = course.Student{ID: id, KeycloakID: subject, FullName: username, CreatedAt: time.Now()}
 	return nil
+}
+
+func (s *Store) CourseRoster(ctx context.Context, courseID int64) ([]course.RosterEntry, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	roster := make([]course.RosterEntry, 0, len(s.enrollments[courseID]))
+	for id := range s.enrollments[courseID] {
+		st := s.students[id]
+		roster = append(roster, course.RosterEntry{StudentID: id, Username: st.FullName, UniversityID: st.UniversityID})
+	}
+	sort.Slice(roster, func(i, j int) bool { return roster[i].StudentID < roster[j].StudentID })
+	return roster, ctx.Err()
+}
+
+func (s *Store) SetSelfEnrollment(ctx context.Context, courseID, studentID int64, enrolled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	c, ok := s.courses[courseID]
+	if !ok {
+		return course.ErrNotFound
+	}
+	if !c.EnrollmentOpen(time.Now()) {
+		return course.ErrEnrollmentClosed
+	}
+	if !enrolled {
+		delete(s.enrollments[courseID], studentID)
+		return nil
+	}
+	if _, exists := s.enrollments[courseID][studentID]; exists {
+		return nil
+	}
+	return s.enrollLocked(courseID, studentID)
 }
