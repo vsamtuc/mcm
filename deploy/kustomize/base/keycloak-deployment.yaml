@@ -4,6 +4,9 @@ metadata:
   name: keycloak
 spec:
   replicas: 1
+  # Never run two Keycloak versions against a migrating database.
+  strategy:
+    type: Recreate
   selector:
     matchLabels: { app.kubernetes.io/name: keycloak }
   template:
@@ -14,12 +17,19 @@ spec:
     spec:
       containers:
         - name: keycloak
-          image: quay.io/keycloak/keycloak:26.4.7  # override per env
-          args: 
+          image: quay.io/keycloak/keycloak:26.8.4
+          args:
             - start      # in dev overlay you may use: "start-dev"
             - --import-realm
           ports:
             - { name: http, containerPort: 8080 }
+          startupProbe:
+            httpGet: {path: /health/started, port: 9000}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /health/ready, port: 9000}
+            periodSeconds: 5
           env:
             - name: KC_HEALTH_ENABLED
               value: "true"
@@ -31,9 +41,9 @@ spec:
               valueFrom: { secretKeyRef: { name: keycloak-db-secret, key: KC_DB_USERNAME } }
             - name: KC_DB_PASSWORD
               valueFrom: { secretKeyRef: { name: keycloak-db-secret, key: KC_DB_PASSWORD } }
-            - name: KEYCLOAK_ADMIN
+            - name: KC_BOOTSTRAP_ADMIN_USERNAME
               valueFrom: { secretKeyRef: { name: keycloak-admin, key: username } }
-            - name: KEYCLOAK_ADMIN_PASSWORD
+            - name: KC_BOOTSTRAP_ADMIN_PASSWORD
               valueFrom: { secretKeyRef: { name: keycloak-admin, key: password } }
           volumeMounts:
             - name: realm-config
@@ -42,19 +52,6 @@ spec:
         - name: realm-config
           configMap:
             name: keycloak-realm
-
-          # For some strange reason, the probes below cause Keycloak to fail to start in minikube.
-
-          #startupProbe:
-          #  httpGet: { path: /health/started, port: 9000 }
-          #  periodSeconds: 1
-          #  failureThreshold: 600
-          #readinessProbe:
-          #  httpGet: { path: /health/ready, port: 9000 }
-          #  periodSeconds: 10
-          #  failureThreshold: 3
-          #livenessProbe:
-          #  httpGet: { path: /health/live,  port: 9000 }
-          #  periodSeconds: 10
-          #  failureThreshold: 3
-
+            items:
+              - key: keycloak-realm.json
+                path: mcm-realm.json

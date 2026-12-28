@@ -4,14 +4,13 @@ kind: Kustomization
 namespace: mcm
 
 resources:
+  - mailpit.yaml
   - ../../base
   - ../../jobs/migrate/overlays/dev
 
 images:
   - name: docker.io/vsam/mcm:none
     newTag: dev
-  - name: quay.io/keycloak/keycloak
-    newTag: 24.0.5
   - name: docker.io/vsam/mcm-migrate:none
     newTag: dev
 

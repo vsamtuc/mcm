@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -77,6 +78,9 @@ func linkVisible(link navLink, user *auth.User) bool {
 	if user == nil {
 		return false
 	}
+	if link.Href == "/enroll" {
+		return user.IsStudent()
+	}
 	if isAdmin(*user) {
 		return true
 	}
@@ -106,6 +110,7 @@ func NewMux(schemaReady func() bool, appSvc application.Service, authCfg AuthCon
 	}
 	mux := http.NewServeMux()
 	registerCourseRoutes(mux, appSvc)
+	registerRoleRoutes(mux, appSvc)
 	authCtrl.register(mux)
 	devMode := authCfg.DevMode
 	uiCourses := &coursePageHandler{service: appSvc, devel: devMode}
@@ -156,7 +161,24 @@ func NewMux(schemaReady func() bool, appSvc application.Service, authCfg AuthCon
 			</div>
 		</div>`, now, now)
 	})
-	return mux, nil
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case LoginPath, LogoutPath, CallbackPath, "/readyz", "/livez":
+		default:
+			if _, ok := auth.UserFrom(r.Context()); ok {
+				if err := appSvc.EnsureProfile(r.Context()); err != nil {
+					if errors.Is(err, course.ErrUnauthenticated) {
+						handleCourseError(w, err)
+						return
+					}
+					slog.Error("ensure academic profile", "error", err)
+					http.Error(w, "profile unavailable", http.StatusServiceUnavailable)
+					return
+				}
+			}
+		}
+		mux.ServeHTTP(w, r)
+	}), nil
 }
 
 func defaultIndexPageData(devMode bool) indexPageData {
@@ -251,7 +273,7 @@ func isProfessor(user auth.User) bool {
 }
 
 func isStudent(user auth.User) bool {
-	return isAdmin(user) || userHasRole(user, "student")
+	return user.IsStudent()
 }
 
 func firstRune(s string) string {

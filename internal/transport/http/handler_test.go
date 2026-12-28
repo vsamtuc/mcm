@@ -277,3 +277,44 @@ func newTestCourseHandler() (*courseHandler, *memorystore.Store) {
 	svc := appservice.New(store)
 	return &courseHandler{service: svc}, store
 }
+
+func TestFirstAuthenticatedRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		roles                []string
+		students, professors int
+	}{
+		{"student", []string{"student"}, 1, 0},
+		{"professor", []string{"student", "professor"}, 0, 1},
+		{"admin", []string{"student", "admin"}, 0, 0},
+		{"admin teaching", []string{"student", "admin", "professor"}, 0, 1},
+		{"unassigned", []string{"user"}, 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := memorystore.New()
+			mux, err := NewMux(func() bool { return true }, appservice.New(st), AuthConfig{DevMode: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx := auth.WithUser(context.Background(), auth.User{Subject: "subject", Username: "alex", Roles: tc.roles})
+			for _, path := range []string{"/api/courses", "/", "/"} {
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, httptest.NewRequest("GET", path, nil).WithContext(ctx))
+				if rec.Code != 200 {
+					t.Fatalf("%s status %d", path, rec.Code)
+				}
+				if path == "/" && strings.Contains(rec.Body.String(), `href="/enroll"`) != (tc.students > 0) {
+					t.Fatal("incorrect student navigation")
+				}
+				students, err := st.ListStudents(ctx)
+				if err != nil || len(students) != tc.students {
+					t.Fatalf("students %v %v", students, err)
+				}
+				professors, err := st.ListProfessors(ctx)
+				if err != nil || len(professors) != tc.professors {
+					t.Fatalf("professors %v %v", professors, err)
+				}
+			}
+		})
+	}
+}

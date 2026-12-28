@@ -34,6 +34,7 @@ type App struct {
 	db          *sql.DB
 	persistence store.Store
 	service     application.Service
+	directory   application.RoleDirectory
 	devel       bool
 }
 
@@ -44,6 +45,11 @@ func New(logger *slog.Logger) *App {
 		a.schemaReady.Store(true)
 	}
 	return a
+}
+
+// SetRoleDirectory configures the optional Keycloak adapter before startup.
+func (a *App) SetRoleDirectory(directory application.RoleDirectory) {
+	a.directory = directory
 }
 
 func (a *App) Start(ctx context.Context) error {
@@ -67,7 +73,7 @@ func (a *App) Start(ctx context.Context) error {
 	a.db = db
 	st := pgstore.New(db)
 	a.persistence = st
-	a.service = appservice.New(st)
+	a.service = appservice.NewWithDirectory(st, a.directory)
 	a.schemaReady.Store(true)
 	// init dependencies, DB connections, etc.
 	return nil

@@ -9,6 +9,11 @@ import (
 
 // Service exposes the application use cases to the transport layer.
 type Service interface {
+	LookupUser(ctx context.Context, username string) (DirectoryUser, error)
+	SetUserRole(ctx context.Context, id, role string, grant bool) error
+
+	// EnsureProfile links the authenticated subject to its academic profile.
+	EnsureProfile(ctx context.Context) error
 
 	// Manage users
 	ListProfessors(ctx context.Context) ([]course.Professor, error)

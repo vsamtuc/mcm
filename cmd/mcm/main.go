@@ -15,6 +15,7 @@ import (
 	app "github.com/vsamtuc/mcm/internal/app"
 	devauth "github.com/vsamtuc/mcm/internal/auth/devel"
 	authjwt "github.com/vsamtuc/mcm/internal/auth/jwt"
+	"github.com/vsamtuc/mcm/internal/auth/keycloak"
 	httpx "github.com/vsamtuc/mcm/internal/transport/http"
 	"github.com/vsamtuc/mcm/pkg/auth"
 )
@@ -31,11 +32,6 @@ func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	a := app.New(logger)
 	devel := a.DevelMode()
-
-	if err := a.Start(context.Background()); err != nil {
-		logger.Error("app start failed", "err", err)
-		os.Exit(1)
-	}
 
 	authCfg := httpx.AuthConfig{SessionCookie: httpx.SessionCookieName, DevMode: devel}
 	var issuerURL, browserIssuerURL, clientID string
@@ -59,10 +55,21 @@ func main() {
 			logger.Error("KEYCLOAK_CLIENT_ID must be set")
 			os.Exit(1)
 		}
+		directory, err := keycloak.New(issuerURL, browserIssuerURL)
+		if err != nil {
+			logger.Error("role directory configuration", "err", err)
+			os.Exit(1)
+		}
+		a.SetRoleDirectory(directory)
 		authCfg.IssuerURL = issuerURL
 		authCfg.BrowserURL = browserIssuerURL
 		authCfg.ClientID = clientID
 	}
+	if err := a.Start(context.Background()); err != nil {
+		logger.Error("app start failed", "err", err)
+		os.Exit(1)
+	}
+
 	handler, err := httpx.NewMux(a.SchemaReady, a.Service(), authCfg)
 	if err != nil {
 		logger.Error("failed to init http mux", "err", err)

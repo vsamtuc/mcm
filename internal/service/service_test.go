@@ -408,3 +408,6 @@ func TestResourceOwnerScope(t *testing.T) {
 func (s *stubStore) StudentTeamIDs(ctx context.Context, courseID, studentID int64) ([]int64, error) {
 	return nil, nil
 }
+
+func (s *stubStore) EnsureProfessor(context.Context, string, string) error { return nil }
+func (s *stubStore) EnsureStudent(context.Context, string, string) error   { return nil }

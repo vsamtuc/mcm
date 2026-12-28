@@ -1,0 +1,34 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcm-mailpit
+  namespace: mcm
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: mcm-mailpit}
+  template:
+    metadata:
+      labels: {app: mcm-mailpit}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: mailpit
+          image: axllent/mailpit:v1.22.3
+          env:
+            - name: MP_UI_BIND_ADDR
+              value: "127.0.0.1:8025"
+          ports:
+            - {name: smtp, containerPort: 1025}
+          readinessProbe:
+            tcpSocket: {port: smtp}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcm-mailpit
+  namespace: mcm
+spec:
+  selector: {app: mcm-mailpit}
+  ports:
+    - {name: smtp, port: 1025, targetPort: smtp}

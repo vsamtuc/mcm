@@ -9,8 +9,8 @@ spec:
         - name: keycloak
           args:
             - start
-            - --proxy=edge
-            - --hostname=auth.mcm.example.com
+            - --proxy-headers=xforwarded
+            - --http-enabled=true
+            - --hostname=https://auth.mcm.example.com
             - --hostname-strict=true
-            - --hostname-strict-https=true
             - --import-realm

@@ -14,7 +14,8 @@ import (
 
 // Service orchestrates application use cases on top of the persistence layer.
 type Service struct {
-	store store.Store
+	store     store.Store
+	directory application.RoleDirectory
 }
 
 // New creates a Service backed by the provided store implementation.
@@ -23,6 +24,26 @@ func New(store store.Store) *Service {
 		panic("store is nil")
 	}
 	return &Service{store: store}
+}
+
+// EnsureProfile is idempotent, including concurrent first requests.
+func (s *Service) EnsureProfile(ctx context.Context) error {
+	user, ok := auth.UserFrom(ctx)
+	if !ok || strings.TrimSpace(user.Subject) == "" {
+		return course.ErrUnauthenticated
+	}
+	username := strings.TrimSpace(user.Username)
+	if username == "" {
+		username = user.Subject
+	}
+	switch {
+	case user.HasRole("professor"):
+		return s.store.EnsureProfessor(ctx, user.Subject, username)
+	case user.IsStudent():
+		return s.store.EnsureStudent(ctx, user.Subject, username)
+	default:
+		return nil
+	}
 }
 
 // Return error if current user is not an admin.
@@ -354,7 +375,7 @@ func (s *Service) currentStudent(ctx context.Context) (int64, error) {
 	if !ok {
 		return 0, course.ErrUnauthenticated
 	}
-	if !user.HasRole("student") || strings.TrimSpace(user.Subject) == "" {
+	if !user.IsStudent() || strings.TrimSpace(user.Subject) == "" {
 		return 0, course.ErrForbidden
 	}
 	id, err := s.store.FindStudentIDBySubject(ctx, user.Subject)

@@ -78,16 +78,64 @@ or `KEYCLOAK_BROWSER_ISSUER_URL`. Register the appropriate `/auth/callback`
 and logout redirect URLs in the client.
 
 The deployment mounts the [development realm](deploy/kustomize/base/keycloak-realm.json)
-for startup import. Check existing realms separately. The sample includes a
-temporary administrator password and development origins. Replace those
-before shared use. Registration and email verification are enabled. SMTP,
-student and professor roles, and automatic local profile creation still need
-configuration or implementation. Without a local professor profile, an
-administrator must assign the primary instructor after course creation.
+for startup import. Check existing realms separately. Replace development origins before shared use.
+Fresh installations require explicit assignment of the first administrator. The realm enables self-registration, email verification
+and a default student role. For local mail delivery and existing realms,
+follow the [development setup](deploy/kustomize/README.md#registration-and-email-verification).
 
-Browser login uses authorization code flow with PKCE and an HTTP-only
-`mcm_session` cookie. Sign out via POST to `/auth/logout`. The API also
+MCM creates the local profile on first authenticated application access.
+Assign the `professor` realm role in Keycloak for teaching access and have
+the user sign in again. Professors get only a professor profile on first
+access. Admins without that role need no academic profile. Existing student
+history is retained on promotion. See [role precedence](ARCHITECTURE.md#identity-and-enrollment).
+
+Browser login uses authorization code flow with PKCE. The HTTP-only
+`mcm_access` cookie holds the access token. A separate `mcm_logout_id`
+cookie is scoped to the logout path. Sign out via POST to `/auth/logout`. The API also
 accepts bearer tokens. Health probes are `/livez` and `/readyz`.
 
 See the [deployment guide](deploy/kustomize/README.md) for Minikube and
 production template limitations.
+
+## Managing roles through the MCM API
+
+**Granting `admin` gives full control of the dedicated Keycloak realm.**
+Only grant it to trusted infrastructure administrators. After
+[one-time setup](deploy/kustomize/README.md#delegated-role-administration),
+use an MCM admin session or a fresh MCM access token. The API delegates
+each operation to Keycloak under the caller's own identity.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/users?username=alex` | Exact username lookup with Keycloak UUID, username, effective MCM roles and direct MCM roles |
+| `PUT /api/users/{id}/roles/{role}` | Grant `student`, `professor` or `admin`, keeping all other roles |
+| `DELETE /api/users/{id}/roles/{role}` | Remove a direct `professor` or `admin` grant |
+
+Use the UUID from the lookup, including for accounts that have never signed
+in to MCM. For example, with an MCM admin token in `MCM_TOKEN` and the
+trusted API base URL in `MCM_URL`, grant professor access to `alex`.
+
+```sh
+user=$(curl -fsSG -H "Authorization: Bearer $MCM_TOKEN" \
+  --data-urlencode 'username=alex' "$MCM_URL/api/users")
+id=$(printf '%s' "$user" | jq -er '.id')
+curl -fsS -X PUT -H "Authorization: Bearer $MCM_TOKEN" \
+  "$MCM_URL/api/users/${id:?}/roles/professor"
+```
+
+Change `PUT` to `DELETE` to remove that grant. Both operations take no
+request body and return HTTP 204 when the requested state is reached.
+Repeated calls are safe. Read the user again to verify changes. The
+`roles` list includes inherited roles and `direct_roles` lists direct grants.
+
+The default student role is inherited. Granting it does not demote staff.
+Remove each staff role separately to restore student access. You cannot
+remove your own admin role. A 409 indicates a protected or inherited role.
+If both a direct and an inherited grant exist, removal clears the direct
+grant and reports the remaining inheritance. Users should sign out and
+back in to refresh their roles. Their existing academic records are retained.
+
+A missing or invalid login returns 401, insufficient permission returns
+403, an invalid ID or unsupported role returns 400, and an unknown user
+returns 404. A 502 indicates a Keycloak request failed. A 503 indicates
+role management is unavailable, including in simulated development mode.

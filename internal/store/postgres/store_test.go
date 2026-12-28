@@ -260,3 +260,32 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 	}
 	applyFiles(t, db, "0002_resource_ownership.down.sql", "0002_resource_ownership.up.sql")
 }
+
+func TestConcurrentFirstAccess(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := context.Background()
+	db := openDB(t, testpg.Start(ctx, t).ConnURI())
+	applyMigrations(t, db)
+	st := New(db)
+	const subject = "00000000-0000-0000-0000-000000000075"
+	errs := make(chan error, 16)
+	for range 8 {
+		go func() { errs <- st.EnsureStudent(ctx, subject, "alex") }()
+		go func() { errs <- st.EnsureProfessor(ctx, subject, "alex") }()
+	}
+	for range 16 {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	students, err := st.ListStudents(ctx)
+	if err != nil || len(students) != 1 || students[0].FullName != "alex" || students[0].KeycloakID != subject {
+		t.Fatalf("students %v %v", students, err)
+	}
+	professors, err := st.ListProfessors(ctx)
+	if err != nil || len(professors) != 1 || professors[0].Name != "alex" || professors[0].KeycloakID != subject {
+		t.Fatalf("professors %v %v", professors, err)
+	}
+}

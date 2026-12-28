@@ -15,14 +15,29 @@
         "description": "Default user role"
       },
       {
+        "name": "student",
+        "description": "Student access"
+      },
+      {
+        "name": "professor",
+        "description": "Course instructor"
+      },
+      {
         "name": "admin",
-        "description": "System administrator"
+        "description": "MCM infrastructure and dedicated realm administrator",
+        "composite": true,
+        "composites": {
+          "client": {
+            "realm-management": ["realm-admin"]
+          }
+        }
       }
     ]
   },
 
   "defaultRoles": [
-    "user"
+    "user",
+    "student"
   ],
 
   "clients": [
@@ -34,6 +49,7 @@
       "protocol": "openid-connect",
       "publicClient": true,
       "standardFlowEnabled": true,
+      "fullScopeAllowed": true,
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
 
@@ -47,7 +63,34 @@
         "http://mcm.minikube"
       ],
 
+      "protocolMappers": [
+        {
+          "name": "mcm-realm-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "multivalued": "true",
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "mcm-api-audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "mcm",
+            "id.token.claim": "false",
+            "access.token.claim": "true"
+          }
+        }
+      ],
+
       "defaultClientScopes": [
+        "kc-admin-api",
         "web-origins",
         "profile",
         "email",
@@ -62,31 +105,8 @@
 
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://localhost:8080/*\nhttp://mcm.minikube/*"
+        "post.logout.redirect.uris": "http://localhost:8080/##http://mcm.minikube/"
       }
-    }
-  ],
-
-  "users": [
-    {
-      "username": "mcm-admin",
-      "firstName": "MCM",
-      "lastName": "Administrator",
-      "email": "admin@mcm.local",
-      "enabled": true,
-      "emailVerified": true,
-      "realmRoles": [
-        "default-roles-mcm",
-        "user",
-        "admin"
-      ],
-      "credentials": [
-        {
-          "type": "password",
-          "value": "ChangeMe123!",
-          "temporary": true
-        }
-      ]
     }
   ]
 }

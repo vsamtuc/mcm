@@ -15,13 +15,16 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 
 	devauth "github.com/vsamtuc/mcm/internal/auth/devel"
+	authjwt "github.com/vsamtuc/mcm/internal/auth/jwt"
+	"github.com/vsamtuc/mcm/internal/auth/keycloak"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"golang.org/x/oauth2"
 )
 
 const (
-	// SessionCookieName stores the ID token returned by Keycloak.
-	SessionCookieName = "mcm_session"
+	// SessionCookieName holds the verified access token.
+	SessionCookieName = "mcm_access"
+	logoutCookieName  = "mcm_logout_id"
 	// LoginPath starts the OAuth2 authorization code flow.
 	LoginPath = "/auth/login"
 	// CallbackPath receives the authorization code exchange result.
@@ -48,6 +51,7 @@ type AuthConfig struct {
 
 type authController struct {
 	oauthConfig    oauth2.Config
+	exchangeClient *http.Client
 	verifier       *oidc.IDTokenVerifier
 	issuer         string
 	browserIssuer  string
@@ -104,7 +108,12 @@ func newAuthController(ctx context.Context, cfg AuthConfig) (*authController, er
 		timeout = 10 * time.Second
 	}
 
+	exchangeClient, err := keycloak.BackchannelClient(issuer, browserIssuer)
+	if err != nil {
+		return nil, err
+	}
 	return &authController{
+		exchangeClient: exchangeClient,
 		oauthConfig:    oauthCfg,
 		verifier:       provider.Verifier(&oidc.Config{ClientID: cfg.ClientID, SkipIssuerCheck: true}),
 		issuer:         issuer,
@@ -193,7 +202,7 @@ func (a *authController) callback(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	cfg := a.configWithRedirect(a.callbackURL(r))
-	token, err := cfg.Exchange(ctx, code, oauth2.SetAuthURLParam("code_verifier", codeVerifierCookie.Value))
+	token, err := cfg.Exchange(context.WithValue(ctx, oauth2.HTTPClient, a.exchangeClient), code, oauth2.SetAuthURLParam("code_verifier", codeVerifierCookie.Value))
 	if err != nil {
 		http.Error(w, fmt.Sprintf("exchange code: %v", err), http.StatusBadRequest)
 		return
@@ -215,9 +224,18 @@ func (a *authController) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	access, err := authjwt.VerifyAccess(ctx, a.verifier, token.AccessToken, a.clientID, a.allowedIssuers)
+	if err != nil || access.Subject != idToken.Subject || access.Issuer != idToken.Issuer {
+		http.Error(w, "invalid access token", http.StatusBadRequest)
+		return
+	}
+	if idToken.AccessTokenHash != "" && idToken.VerifyAccessToken(token.AccessToken) != nil {
+		http.Error(w, "mismatched access token", http.StatusBadRequest)
+		return
+	}
 	a.clearCookie(w, a.stateCookie)
 	a.clearCookie(w, a.pkceCookie)
-	a.setSessionCookie(w, r, rawIDToken, time.Until(idToken.Expiry))
+	a.setSessionCookies(w, r, token.AccessToken, access.Expiry, rawIDToken, idToken.Expiry)
 
 	http.Redirect(w, r, "/", http.StatusFound)
 }
@@ -230,6 +248,7 @@ func (a *authController) logout(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.clearCookie(w, a.sessionCookie)
+	http.SetCookie(w, &http.Cookie{Name: logoutCookieName, Path: LogoutPath, MaxAge: -1})
 	a.clearCookie(w, a.stateCookie)
 	a.clearCookie(w, a.pkceCookie)
 
@@ -238,7 +257,7 @@ func (a *authController) logout(w http.ResponseWriter, r *http.Request) {
 	values.Set("client_id", a.clientID)
 	values.Set("post_logout_redirect_uri", redirectURI)
 
-	if idCookie, err := r.Cookie(a.sessionCookie); err == nil && idCookie.Value != "" {
+	if idCookie, err := r.Cookie(logoutCookieName); err == nil && idCookie.Value != "" {
 		values.Set("id_token_hint", idCookie.Value)
 	}
 
@@ -268,19 +287,16 @@ func (a *authController) setTransientCookie(w http.ResponseWriter, r *http.Reque
 	})
 }
 
-func (a *authController) setSessionCookie(w http.ResponseWriter, r *http.Request, value string, ttl time.Duration) {
-	if ttl <= 0 {
-		ttl = time.Hour
+func (a *authController) setSessionCookies(w http.ResponseWriter, r *http.Request, access string, accessExpiry time.Time, id string, idExpiry time.Time) {
+	for _, c := range []http.Cookie{
+		{Name: a.sessionCookie, Value: access, Path: "/", Expires: accessExpiry},
+		{Name: logoutCookieName, Value: id, Path: LogoutPath, Expires: idExpiry},
+	} {
+		c.HttpOnly = true
+		c.Secure = isSecureRequest(r)
+		c.SameSite = http.SameSiteLaxMode
+		http.SetCookie(w, &c)
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     a.sessionCookie,
-		Value:    value,
-		Path:     "/",
-		HttpOnly: true,
-		Secure:   isSecureRequest(r),
-		SameSite: http.SameSiteLaxMode,
-		Expires:  time.Now().Add(ttl),
-	})
 }
 
 func (a *authController) clearCookie(w http.ResponseWriter, name string) {

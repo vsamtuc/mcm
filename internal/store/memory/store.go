@@ -172,6 +172,7 @@ func (s *Store) SeedProfessor(subject string, id int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.professorSubjects[subject] = id
+	s.nextProfessorID = max(s.nextProfessorID, id+1)
 	s.professors[id] = course.Professor{ID: id, KeycloakID: subject}
 }
 
@@ -179,6 +180,7 @@ func (s *Store) SeedStudent(id int64, keycloak string, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.students[id] = course.Student{ID: id, KeycloakID: keycloak, FullName: name}
+	s.nextStudentID = max(s.nextStudentID, id+1)
 }
 
 func (s *Store) ListProfessors(ctx context.Context) ([]course.Professor, error) {
@@ -560,4 +562,37 @@ func (s *Store) StudentTeamIDs(ctx context.Context, courseID, studentID int64) (
 		}
 	}
 	return ids, nil
+}
+
+func (s *Store) EnsureProfessor(ctx context.Context, subject, username string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.professorSubjects[subject]; ok {
+		return nil
+	}
+	id := s.nextProfessorID
+	s.nextProfessorID++
+	s.professorSubjects[subject] = id
+	s.professors[id] = course.Professor{ID: id, KeycloakID: subject, Name: username, CreatedAt: time.Now()}
+	return nil
+}
+
+func (s *Store) EnsureStudent(ctx context.Context, subject, username string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, student := range s.students {
+		if student.KeycloakID == subject {
+			return nil
+		}
+	}
+	id := s.nextStudentID
+	s.nextStudentID++
+	s.students[id] = course.Student{ID: id, KeycloakID: subject, FullName: username, CreatedAt: time.Now()}
+	return nil
 }

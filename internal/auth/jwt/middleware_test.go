@@ -3,12 +3,13 @@ package jwt
 import (
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 )
 
 func TestTokenFromRequest(t *testing.T) {
 	t.Parallel()
-	mw := &Middleware{cookieName: "mcm_session"}
+	mw := &Middleware{cookieName: "mcm_access"}
 
 	t.Run("authorization header", func(t *testing.T) {
 		t.Parallel()
@@ -26,7 +27,7 @@ func TestTokenFromRequest(t *testing.T) {
 	t.Run("session cookie", func(t *testing.T) {
 		t.Parallel()
 		req := httptest.NewRequest("GET", "http://example.org", nil)
-		req.AddCookie(&http.Cookie{Name: "mcm_session", Value: "cookie-token"})
+		req.AddCookie(&http.Cookie{Name: "mcm_access", Value: "cookie-token"})
 		token, err := mw.tokenFromRequest(req)
 		if err != nil {
 			t.Fatalf("tokenFromRequest() error = %v", err)
@@ -43,4 +44,28 @@ func TestTokenFromRequest(t *testing.T) {
 			t.Fatalf("expected error for missing token")
 		}
 	})
+}
+
+func TestOnlyRealmAndMCMRoles(t *testing.T) {
+	claims := keycloakClaims{RealmAccess: clientAccess{Roles: []string{"student"}}, ResourceAccess: map[string]clientAccess{
+		"other": {Roles: []string{"admin"}}, "mcm": {Roles: []string{"student", "professor"}},
+	}}
+	got := claims.rolesFor("mcm")
+	if len(got) != 2 || !slices.Contains(got, "student") || !slices.Contains(got, "professor") {
+		t.Fatalf("roles %v", got)
+	}
+}
+
+func TestAccessClaims(t *testing.T) {
+	for _, tc := range []struct {
+		kind, client string
+		want         bool
+	}{
+		{"Bearer", "mcm", true}, {"ID", "mcm", false}, {"Bearer", "other", false}, {"", "mcm", false},
+	} {
+		c := keycloakClaims{Type: tc.kind, AuthorizedParty: tc.client}
+		if c.validFor("mcm") != tc.want {
+			t.Errorf("%s %s", tc.kind, tc.client)
+		}
+	}
 }

@@ -11,8 +11,6 @@ images:
   - name: docker.io/vsam/mcm:none
     newName: ghcr.io/yourorg/mcm
     newTag: ${GIT_SHA}
-  - name: quay.io/keycloak/keycloak
-    newTag: 26.4.7
   - name: docker.io/vsam/mcm-migrate:none
     newName: ghcr.io/yourorg/mcm-migrate
     newTag: ${GIT_SHA}

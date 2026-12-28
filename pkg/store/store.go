@@ -9,6 +9,9 @@ import (
 
 // Store abstracts persistence for all domain entities.
 type Store interface {
+	EnsureProfessor(ctx context.Context, subject, username string) error
+	EnsureStudent(ctx context.Context, subject, username string) error
+
 	ListCourses(ctx context.Context) ([]course.Course, error)
 	GetCourse(ctx context.Context, id int64) (course.Course, error)
 	CreateCourse(ctx context.Context, input course.CreateCourseInput) (course.Course, error)

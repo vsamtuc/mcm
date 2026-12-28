@@ -641,3 +641,18 @@ func (s *Store) StudentTeamIDs(ctx context.Context, courseID, studentID int64) (
 	}
 	return ids, rows.Err()
 }
+
+// Skip inserts on repeat requests, including sequence increments. The unique
+// subject constraint handles two first requests racing to create one profile.
+func (s *Store) EnsureProfessor(ctx context.Context, subject, username string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO professors (keycloak_id,username)
+ SELECT $1::uuid,$2 WHERE NOT EXISTS (SELECT FROM professors WHERE keycloak_id=$1)
+ ON CONFLICT (keycloak_id) DO NOTHING`, subject, username)
+	return err
+}
+func (s *Store) EnsureStudent(ctx context.Context, subject, username string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO students (keycloak_id,username)
+ SELECT $1::uuid,$2 WHERE NOT EXISTS (SELECT FROM students WHERE keycloak_id=$1)
+ ON CONFLICT (keycloak_id) DO NOTHING`, subject, username)
+	return err
+}

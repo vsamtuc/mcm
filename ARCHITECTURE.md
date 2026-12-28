@@ -35,13 +35,61 @@ tokens. The application receives the authenticated subject and roles through
 the request context. In the configured single realm, the subject links to
 `keycloak_id`. Email addresses and display names can change.
 
-The bundled realm enables registration and email verification. Completing
-registration requires mail delivery, role configuration and local profile
-creation. The proposed default is a student role for new accounts, with
-professor and administrator roles assigned explicitly. On first authenticated
-access MCM should create or find the local profile by subject. Only consider
-registration through the MCM UI and CLI if Keycloak cannot support the
-required workflow.
+Keycloak verifies the registration email before issuing a session. The
+development realm grants `student` by default. Administrators assign
+`professor` and `admin` explicitly. MCM trusts realm roles and roles scoped
+to its own client. Both browser sessions and bearer requests use verified
+access tokens issued to the MCM client with the MCM audience. Browser
+login verifies that the access and ID tokens share a subject and issuer.
+Only the logout endpoint receives the ID token cookie.
+
+On authenticated application requests, the service ensures a profile exists
+before dispatching the handler. Health probes and authentication routes
+bypass this step. Both stores use the subject as the identity key. PostgreSQL
+uses a unique constraint to handle concurrent first requests. The initial
+username falls back to the subject. Later logins preserve local profile data.
+
+| Roles on the current token | Profile created if missing | Navigation |
+| --- | --- | --- |
+| Professor, with or without other roles | Professor | Courses |
+| Admin without professor, including inherited student | None | Courses |
+| Student without staff roles | Student | Enroll |
+| No matching role | None | Dashboard |
+
+Staff roles take precedence over student access. Promotion preserves the old
+student record and enrollment history. A stored profile by itself grants no
+privileges. After a role change, sign in again to get a new token.
+
+### Infrastructure administrators and delegated access
+
+Each installation owns a dedicated Keycloak realm. MCM administrators are
+trusted infrastructure administrators. The realm role `admin` includes the
+`realm-admin` client role of `realm-management`. This grants full control of
+users, clients, roles and authentication policies in the dedicated realm,
+including direct access to its Keycloak console. The master realm remains
+independently administered. Reserve this role for infrastructure operators.
+A future academic manager role should have a separate permission set.
+
+The [role service](internal/service/roles.go) checks the authenticated
+administrator and limits MCM API changes to the three application roles.
+The [Keycloak adapter](internal/auth/keycloak/directory.go) sends the caller's
+verified access token directly to the configured realm's Admin REST API.
+The credential is bound to the verified subject in the request context,
+outside the serializable user model. There is no shared service identity.
+Keycloak can attribute administrative operations to the individual caller.
+
+The adapter rechecks the caller's current admin mapping for each role
+operation. After revocation MCM denies further role administration even
+with an old session. Other endpoints and direct calls to Keycloak may
+continue to honor issued tokens until expiry. The MCM self-demotion check
+and role allowlist constrain only the MCM API. A realm administrator can
+also operate directly through Keycloak.
+
+Grants are additive. Removal targets one direct staff role at a time.
+Inherited student access survives staff changes. The service logs the
+actor, target, requested role, operation and outcome without credentials.
+
+### Course access
 
 A professor's role permits course creation. Course management also requires
 a primary instructor assignment to the specific course. Administrators can manage all courses.

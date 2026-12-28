@@ -53,6 +53,11 @@ func (u User) HasAnyRole(roles ...string) bool {
 	return false
 }
 
+// IsStudent excludes staff who inherit the realm's default student role.
+func (u User) IsStudent() bool {
+	return u.HasRole("student") && !u.HasAnyRole("admin", "professor")
+}
+
 func normalizeRole(role string) string {
 	role = strings.TrimSpace(role)
 	if role == "" {
