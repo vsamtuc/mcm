@@ -1,0 +1,236 @@
+// Command mcmctl operates MCM through its authenticated HTTP API.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+	"unicode"
+)
+
+const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
+
+  login [--device] [--issuer URL] [--client-id mcm]
+      Use --device to sign in on another device. Set MCM_ISSUER or --issuer.
+  token                                        Print the saved session's access token, refreshing if needed
+  logout                                       Remove the saved session
+  dashboard                                    Show identity, roles, academic ID and courses
+  health                                       Check API readiness
+
+  course list | get ID
+  course mine                                  Enrolled courses, managed courses, or all for admins
+  course available                             Open courses you can join (students only)
+  course create --code CODE --title TITLE --term TERM --deadline RFC3339
+  course update ID [--code CODE] [--title TITLE] [--term TERM] [--deadline RFC3339]
+  course activate ID | course deactivate ID
+  course delete ID --yes
+  instructor add COURSE PROFESSOR [primary|assistant]
+  instructor remove COURSE PROFESSOR
+
+  enroll COURSE | withdraw COURSE
+  roster list COURSE
+  roster add COURSE STUDENT | roster remove COURSE STUDENT
+
+  user get USERNAME
+  user grant UUID student|professor|admin
+  user revoke UUID professor|admin
+
+Set MCM_URL for the server and MCM_TOKEN for noninteractive authentication.
+Use MCM_DEV_USER only with the simulated local server. Global flags come first.
+Course, professor and student IDs are numbers. Admin grants full realm access.
+`
+
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	if err := run(ctx, os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "mcmctl:", clean(err.Error()))
+		os.Exit(1)
+	}
+}
+
+type cli struct {
+	ctx              context.Context
+	out, diagnostics io.Writer
+	base, token, dev string
+	json             bool
+}
+
+func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
+	c := &cli{ctx: ctx, out: out, diagnostics: diagnostics, token: os.Getenv("MCM_TOKEN"), dev: os.Getenv("MCM_DEV_USER")}
+	flags := flag.NewFlagSet("mcmctl", flag.ContinueOnError)
+	flags.SetOutput(diagnostics)
+	flags.StringVar(&c.base, "url", os.Getenv("MCM_URL"), "MCM API base URL")
+	flags.BoolVar(&c.json, "json", false, "machine-readable JSON")
+	flags.Usage = func() { fmt.Fprint(out, usage) }
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	args = flags.Args()
+	if len(args) == 0 || args[0] == "help" || args[len(args)-1] == "--help" || args[len(args)-1] == "-h" {
+		flags.Usage()
+		return nil
+	}
+	c.base = strings.TrimRight(c.base, "/")
+	if c.base != "" {
+		if err := checkURL(c.base); err != nil {
+			return err
+		}
+	}
+	if args[0] == "logout" && len(args) == 1 {
+		return c.logout()
+	}
+	if args[0] == "login" {
+		return c.login(args[1:])
+	}
+	if args[0] == "token" {
+		if len(args) != 1 {
+			return errors.New("usage: mcmctl token")
+		}
+		if c.token != "" || c.dev != "" {
+			return errors.New("unset MCM_TOKEN and MCM_DEV_USER to use the saved session")
+		}
+		if err := c.resume(); err != nil {
+			return err
+		}
+		if c.json {
+			return json.NewEncoder(c.out).Encode(map[string]string{"access_token": c.token})
+		}
+		_, err := fmt.Fprintln(c.out, c.token)
+		return err
+	}
+	if args[0] == "health" && len(args) == 1 {
+		if c.base == "" {
+			if _, err := c.load(); err != nil {
+				return errors.New("set MCM_URL or --url")
+			}
+		}
+		c.token, c.dev = "", ""
+		return c.request("GET", "/readyz", nil, nil)
+	}
+	if c.token != "" && c.dev != "" {
+		return errors.New("set only one of MCM_TOKEN and MCM_DEV_USER")
+	}
+	if c.token == "" && c.dev == "" {
+		if err := c.resume(); err != nil {
+			return err
+		}
+	}
+	if c.base == "" {
+		return errors.New("set MCM_URL or --url")
+	}
+	if c.dev != "" {
+		v, err := url.ParseQuery(c.dev)
+		if err != nil || v.Get("sub") == "" || v.Get("roles") == "" {
+			return errors.New("MCM_DEV_USER requires sub and roles")
+		}
+	}
+	return c.command(args)
+}
+
+func checkURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return errors.New("expected a server URL without credentials, query or fragment")
+	}
+	switch u.Hostname() {
+	case "localhost", "127.0.0.1", "::1", "mcm.minikube", "keycloak.mcm.minikube":
+		if u.Scheme == "http" {
+			return nil
+		}
+	}
+	if u.Scheme != "https" {
+		return errors.New("HTTPS required outside local development")
+	}
+	return nil
+}
+
+var transport = &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+func (c *cli) request(method, path string, input, result any) error {
+	if err := c.do(method, path, input, result); err != nil {
+		return err
+	}
+	if result == nil {
+		return c.success()
+	}
+	return c.print(result)
+}
+
+func (c *cli) do(method, path string, input, result any) error {
+	var body bytes.Buffer
+	if input != nil {
+		if err := json.NewEncoder(&body).Encode(input); err != nil {
+			return err
+		}
+	}
+	req, err := http.NewRequestWithContext(c.ctx, method, c.base+path, &body)
+	if err != nil {
+		return err
+	}
+	if input != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if c.dev != "" {
+		req.Header.Set("X-MCM-Dev-User", c.dev)
+	}
+	resp, err := transport.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		var msg struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&msg)
+		if resp.StatusCode == 401 {
+			msg.Error = "sign in with mcmctl login or supply a fresh MCM_TOKEN"
+		}
+		if resp.StatusCode == http.StatusForbidden && path == "/api/me/available-courses" {
+			msg.Error = "course available requires student access. Staff can use mcmctl course mine"
+		}
+		return fmt.Errorf("MCM %s %s", resp.Status, msg.Error)
+	}
+	if result == nil {
+		return nil
+	}
+	if err := json.NewDecoder(resp.Body).Decode(result); err != nil {
+		return fmt.Errorf("invalid API response: %w", err)
+	}
+	return nil
+}
+
+func (c *cli) success() error {
+	if c.json {
+		return json.NewEncoder(c.out).Encode(map[string]bool{"ok": true})
+	}
+	_, err := fmt.Fprintln(c.out, "OK")
+	return err
+}
+
+// Keep control characters in user-supplied names and titles out of the terminal.
+func clean(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, s)
+}

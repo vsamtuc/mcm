@@ -55,6 +55,7 @@
 
       "redirectUris": [
         "http://localhost:8080/auth/callback",
+        "http://127.0.0.1:8765/callback",
         "http://mcm.minikube/auth/callback"
       ],
 
@@ -105,6 +106,7 @@
 
       "attributes": {
         "pkce.code.challenge.method": "S256",
+        "oauth2.device.authorization.grant.enabled": "true",
         "post.logout.redirect.uris": "http://localhost:8080/##http://mcm.minikube/"
       }
     }

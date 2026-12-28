@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vsamtuc/mcm/pkg/application"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
 )
@@ -21,7 +22,48 @@ func formDeadline(r *http.Request) (time.Time, error) {
 	return deadline, nil
 }
 
+func (h *coursePageHandler) dashboard(r *http.Request) (application.Dashboard, error) {
+	ctx := r.Context()
+	u, ok := auth.UserFrom(ctx)
+	if !ok {
+		return application.Dashboard{}, course.ErrUnauthenticated
+	}
+	id, err := h.service.MyAcademicID(ctx)
+	if err != nil {
+		return application.Dashboard{}, err
+	}
+	d := application.Dashboard{Username: userDisplayName(u), AcademicID: id, Roles: []string{}, Courses: []course.Course{}}
+	for _, role := range []string{"admin", "professor", "student"} {
+		if u.HasRole(role) {
+			d.Roles = append(d.Roles, role)
+		}
+	}
+	if isProfessor(u) {
+		d.Courses, err = h.service.ManagedCourses(ctx)
+	} else if u.IsStudent() {
+		d.Courses, err = h.service.MyCourses(ctx)
+	}
+	return d, err
+}
+
 func registerEnrollmentRoutes(mux *http.ServeMux, h *coursePageHandler) {
+	mux.HandleFunc("GET /api/me", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		d, err := h.dashboard(r)
+		if err != nil {
+			handleCourseError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, d)
+	})
+	mux.HandleFunc("GET /api/me/available-courses", func(w http.ResponseWriter, r *http.Request) {
+		page, err := enrollmentPage(r, h.service)
+		if err != nil {
+			handleCourseError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, page.Available)
+	})
 	mux.HandleFunc("GET /api/me/courses", func(w http.ResponseWriter, r *http.Request) {
 		courses, err := h.service.MyCourses(r.Context())
 		if err != nil {
@@ -106,18 +148,27 @@ type enrollmentData struct {
 }
 
 func (h *enrollPageHandler) renderEnrollment(w http.ResponseWriter, r *http.Request, data indexPageData) {
-	mine, err := h.service.MyCourses(r.Context())
+	page, err := enrollmentPage(r, h.service)
 	if err != nil {
 		handleCourseError(w, err)
 		return
 	}
-	all, err := h.service.ListCourses(r.Context())
+	data.Courses = page.Courses
+	page.indexPageData = data
+	renderTemplate(w, "enroll", page)
+}
+
+func enrollmentPage(r *http.Request, svc application.Service) (enrollmentData, error) {
+	mine, err := svc.MyCourses(r.Context())
 	if err != nil {
-		handleCourseError(w, err)
-		return
+		return enrollmentData{}, err
 	}
-	data.Courses = mine
-	page := enrollmentData{indexPageData: data, Now: time.Now()}
+	all, err := svc.ListCourses(r.Context())
+	if err != nil {
+		return enrollmentData{}, err
+	}
+	page := enrollmentData{Now: time.Now(), Available: []course.Course{}}
+	page.Courses = mine
 	joined := make(map[int64]bool)
 	for _, c := range mine {
 		joined[c.ID] = true
@@ -127,7 +178,7 @@ func (h *enrollPageHandler) renderEnrollment(w http.ResponseWriter, r *http.Requ
 			page.Available = append(page.Available, c)
 		}
 	}
-	renderTemplate(w, "enroll", page)
+	return page, nil
 }
 
 type detailData struct {

@@ -7,7 +7,7 @@ could receive a Kubernetes namespace and each student a storage bucket.
 ## Runtime and dependencies
 
 ```text
-Browser or API client
+Browser, mcmctl or other API client
     → net/http + authentication middleware
     → application service
     → store interface → PostgreSQL or development memory store
@@ -18,7 +18,12 @@ Browser or API client
   service construction and shutdown.
 - [HTTP handlers](internal/transport/http) render embedded HTML templates or
   return JSON. Both call the same [application interface](pkg/application/service.go).
-  A future CLI should use the API so it follows the same access rules.
+- [mcmctl](cmd/mcmctl) uses the JSON API. It signs in through Keycloak
+  using the authorization code or device authorization flow with PKCE.
+  Both use the same local session. Scripts can supply a bearer token. The
+  server resolves the caller and enforces the same permissions for both
+  clients. When adding a user workflow, expose the service operation in
+  the API, UI and CLI and test the commands against the HTTP handlers.
 - [The service](internal/service/service.go) applies authorization and business
   rules. Hiding an action in a template is insufficient. Every operation must
   check the caller and the affected course or owner before changing state.

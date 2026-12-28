@@ -119,21 +119,13 @@ func NewMux(schemaReady func() bool, appSvc application.Service, authCfg AuthCon
 		}
 		data := defaultIndexPageData(devMode)
 		applyUserToIndex(&data, user)
-		profileID, loadErr := appSvc.MyAcademicID(r.Context())
-		if loadErr != nil {
-			handleCourseError(w, loadErr)
+		dashboard, err := uiCourses.dashboard(r)
+		if err != nil {
+			handleCourseError(w, err)
 			return
 		}
-		data.AcademicID = profileID
-		if data.Staff {
-			data.Courses, loadErr = appSvc.ManagedCourses(r.Context())
-		} else if data.Student {
-			data.Courses, loadErr = appSvc.MyCourses(r.Context())
-		}
-		if loadErr != nil {
-			handleCourseError(w, loadErr)
-			return
-		}
+		data.AcademicID = dashboard.AcademicID
+		data.Courses = dashboard.Courses
 		renderTemplate(w, "index", data)
 	})
 	mux.HandleFunc("/courses", uiCourses.handleRoot)

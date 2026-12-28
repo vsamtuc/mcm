@@ -1,0 +1,148 @@
+# mcmctl
+
+Run `make cli` from the repository root to build `bin/mcmctl`. To install
+on your Go binary path instead, run `go install ./cmd/mcmctl`. The examples
+below assume `mcmctl` is on your PATH.
+
+## Sign in
+
+For local Minikube, check the [Keycloak setup](../../deploy/kustomize/README.md#cli-login)
+and run
+
+```sh
+export MCM_URL=http://mcm.minikube
+export MCM_ISSUER=http://keycloak.mcm.minikube/realms/mcm
+mcmctl health
+mcmctl login
+mcmctl dashboard
+```
+
+Open the printed URL in a browser on the same machine within five minutes.
+Sign in or choose **Register** and follow Keycloak's verification steps.
+The terminal reports success after MCM accepts the access token. Use
+`login --issuer URL --client-id NAME` for a custom realm and client.
+The client ID must match the one configured on the API.
+
+The CLI saves one session in the user configuration directory
+(`~/.config/mcmctl/session.json` on Linux by default). This file contains
+access and refresh tokens in plaintext with owner-only permissions on Unix.
+Keep it private. The CLI refreshes expired tokens and refuses to send a
+saved token to a different API URL. Use `mcmctl logout` to remove it and
+request Keycloak logout. A new login replaces the saved session.
+
+## Headless login
+
+Set `MCM_URL` and `MCM_ISSUER` as above, then run
+
+```sh
+mcmctl login --device
+mcmctl dashboard
+```
+
+Open the printed verification URL on a device that can reach the same
+Keycloak realm. Enter the displayed code and approve your own sign-in.
+The CLI polls until approval, denial or expiry. Press Ctrl+C to cancel.
+This flow requires no local listener or SSH tunnel. The local Minikube
+hostname must resolve on the device used to approve the login.
+
+Both login modes save the same kind of session. An unsuccessful login
+leaves the previous saved session intact. Unset `MCM_TOKEN` and
+`MCM_DEV_USER` when using a saved session.
+
+## Supply an access token to another command
+
+`mcmctl token` refreshes the saved session when needed and writes just
+the access token and a newline to stdout. `mcmctl --json token` returns
+an object with an `access_token` field. Neither prints the refresh token.
+Avoid printing access tokens to the terminal or logging them in shell traces.
+
+```sh
+token=$(mcmctl token) && MCM_TOKEN="$token" ./my-script
+unset token
+```
+
+Only the child command receives `MCM_TOKEN`. Obtain a fresh token for each
+invocation. Regular `mcmctl` commands already use the saved session and
+refresh it automatically.
+
+## Work with courses
+
+`course mine` lists the same courses as `dashboard`. Students see their
+enrollments, professors see courses they manage as primary instructors,
+and admins see all courses. Staff roles take precedence over an inherited
+student role. `--json course mine` returns just the course array.
+`course available` is student-only and lists open courses you have yet to join.
+
+`dashboard` also includes your academic ID if assigned. Use numeric course and academic
+IDs in the following examples. Replace the sample numbers with actual IDs.
+
+```sh
+mcmctl course list
+mcmctl course get 1
+mcmctl course create --code CS101 --title "Operating Systems" \
+  --term "Fall 2030" --deadline 2030-10-10T12:00:00+03:00
+mcmctl course update 1 --title "Introduction to Operating Systems"
+mcmctl course deactivate 1
+mcmctl course activate 1
+mcmctl instructor add 1 7 primary
+mcmctl instructor remove 1 7
+mcmctl roster list 1
+mcmctl roster add 1 23
+mcmctl roster remove 1 23
+```
+
+Creation requires all four fields. Updates change only the supplied fields.
+Deadlines use RFC 3339 with a time zone. Tables show UTC. Instructor roles
+are `primary` (default, can manage the course) and `assistant`. Staff can
+adjust the roster outside the enrollment period. Only admins can delete
+a course with `mcmctl course delete ID --yes`, which also deletes its roster
+and teams.
+
+Students can enroll and withdraw while a course is active and before its
+deadline. The server takes the student identity from the login.
+
+```sh
+mcmctl course available
+mcmctl enroll 1
+mcmctl course mine
+mcmctl withdraw 1
+```
+
+## Manage roles as an MCM admin
+
+Use the Keycloak UUID from the exact username lookup. Grants keep other
+roles. **Granting admin gives full control of the dedicated Keycloak realm.**
+Only direct professor and admin roles can be revoked. Have the affected
+user sign in again to see the change.
+
+```sh
+mcmctl user get alex
+id=$(mcmctl --json user get alex | jq -er .id)
+mcmctl user grant "$id" professor
+mcmctl user revoke "$id" professor
+```
+
+## Scripts and simulated users
+
+Global flags precede the command. `--url` overrides `MCM_URL`. Set
+`MCM_URL` and supply an access token through `MCM_TOKEN` for unattended
+use. This skips saved credentials and automatic refresh. Use HTTPS
+outside local development. Errors go to stderr with nonzero exit status.
+`--json` emits JSON on stdout, including `{"ok":true}` for empty successes.
+
+```sh
+mcmctl --json course list | jq -r '.[] | [.id, .code, .title] | @tsv'
+```
+
+With the [simulated development server](../../README.md#local-development)
+running, try the following in a shell without `MCM_TOKEN`. Role administration
+requires Keycloak and is unavailable in this mode.
+
+```sh
+export MCM_URL=http://localhost:8080
+export MCM_DEV_USER='sub=teacher&username=Alex&roles=professor'
+mcmctl course create --code CS101 --term Fall --title Systems --deadline 2030-10-10T12:00:00Z
+MCM_DEV_USER='sub=student&username=Jo&roles=student' mcmctl enroll 1
+mcmctl roster list 1
+unset MCM_DEV_USER
+```

@@ -14,6 +14,7 @@ MIGRATE_OVERLAY_PROD ?= deploy/kustomize/jobs/migrate/overlays/prod
 
 all:
 	@echo "Please specify a target. Available targets are:"
+	@echo cli
 	@echo dev-build
 	@echo dev-apply
 	@echo dev-diff
@@ -62,3 +63,7 @@ prod-migrate:
 	kubectl --context=$(K8S_CONTEXT) delete job/mcm-migrate -n $(K8S_NS) --ignore-not-found
 	$(KUSTOMIZE) $(MIGRATE_OVERLAY_PROD) | kubectl --context=$(K8S_CONTEXT) apply -n $(K8S_NS) -f -
 	kubectl --context=$(K8S_CONTEXT) wait --for=condition=complete --timeout=300s -n $(K8S_NS) job/mcm-migrate
+
+.PHONY: cli
+cli:
+	go build -o bin/mcmctl ./cmd/mcmctl

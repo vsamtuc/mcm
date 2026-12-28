@@ -4,6 +4,25 @@ MCM manages courses, teams and access to shared infrastructure. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the application boundaries, open
 enrollment and proposed resource drivers.
 
+## Command line
+
+Build the [mcmctl CLI](cmd/mcmctl/README.md) with `make cli`. To connect to
+the local Minikube deployment, run
+
+```sh
+export MCM_URL=http://mcm.minikube
+bin/mcmctl login --issuer http://keycloak.mcm.minikube/realms/mcm
+bin/mcmctl dashboard
+bin/mcmctl --json course list
+```
+
+Open the printed link on the same machine. For a headless client, use
+`bin/mcmctl login --device --issuer http://keycloak.mcm.minikube/realms/mcm`
+and approve on a device with access to that realm. See the [token guide](cmd/mcmctl/README.md#supply-an-access-token-to-another-command)
+for passing credentials to scripts. On an existing realm, complete the
+[CLI setup](deploy/kustomize/README.md#cli-login) once before login.
+Run `bin/mcmctl help` for all commands.
+
 ## Local development
 
 Use Go 1.25.3 or newer. From the repository root, run
@@ -44,6 +63,8 @@ the roster.
 | --- | --- | --- |
 | POST | `/api/courses` | Create with code, title, term and RFC 3339 `add_drop_deadline` |
 | PUT | `/api/courses/{id}` | Change supplied fields, including `active` and `add_drop_deadline` |
+| GET | `/api/me` | Read my username, roles, academic ID if assigned, and dashboard courses |
+| GET | `/api/me/available-courses` | List open courses I can still join |
 | GET | `/api/me/courses` | List my enrollments |
 | PUT or DELETE | `/api/me/courses/{id}` | Enroll or withdraw as the signed-in student |
 | GET | `/api/courses/{id}/students` | View the roster as a course manager |

@@ -1,0 +1,142 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vsamtuc/mcm/internal/auth/devel"
+	"github.com/vsamtuc/mcm/internal/service"
+	"github.com/vsamtuc/mcm/internal/store/memory"
+	api "github.com/vsamtuc/mcm/internal/transport/http"
+	"github.com/vsamtuc/mcm/pkg/application"
+)
+
+// Run real CLI commands through the HTTP boundary and the application policy.
+func TestWorkflow(t *testing.T) {
+	mux, err := api.NewMux(nil, service.New(memory.New()), api.AuthConfig{DevMode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(devel.New(devel.Config{}).Wrap(mux))
+	defer server.Close()
+	t.Setenv("MCM_URL", server.URL)
+	t.Setenv("MCM_TOKEN", "")
+	call := func(role, command, want string) {
+		t.Helper()
+		t.Setenv("MCM_DEV_USER", "sub="+role+"&username="+role+"&roles="+role)
+		var out bytes.Buffer
+		err := run(t.Context(), strings.Fields(command), &out, io.Discard)
+		if strings.HasPrefix(want, "error:") {
+			if err == nil || !strings.Contains(err.Error(), strings.TrimPrefix(want, "error:")) {
+				t.Fatalf("%s: got %v, want %s", command, err, want)
+			}
+			return
+		}
+		if err != nil || !strings.Contains(out.String(), want) {
+			t.Fatalf("%s: %v %q want %q", command, err, out.String(), want)
+		}
+		if strings.HasPrefix(command, "--json") && !json.Valid(out.Bytes()) {
+			t.Fatal("invalid JSON")
+		}
+	}
+	deadline := time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)
+	call("admin", "health", "OK")
+	call("professor", "course create --code CS1 --title Intro --term Fall", "error:--deadline")
+	call("professor", "course create --code CS1 --title Intro --term Fall --deadline "+deadline, "primary")
+	call("professor", "--json dashboard", `"academic_id":1`)
+	call("professor", "course mine", "CS1")
+	call("admin", "--json course mine", `[{`)
+	call("admin", "course mine", "CS1")
+	call("professor", "course available", "error:requires student access")
+	call("student", "--json course mine", "[]")
+	call("professor", "course update 1 --title Systems", "Systems")
+	call("professor", "course get 1", "CS1")
+	call("professor", "instructor add 1 2 assistant", "assistant")
+	call("professor,student", "--json course mine", "[]")
+	call("professor", "instructor remove 1 2", "primary")
+	call("professor", "instructor add 1 2 primary", "primary")
+	call("professor,student", "course mine", "CS1")
+	call("student", "course list", "Systems")
+	call("student", "course available", "CS1")
+	call("student", "enroll 1", "OK")
+	call("student", "--json course available", "[]")
+	call("student", "course mine", "CS1")
+	call("student", "dashboard", "CS1")
+	call("student", "roster list 1", "error:403")
+	call("professor", "roster list 1", "student")
+	call("professor", "course deactivate 1", "inactive")
+	call("student", "withdraw 1", "error:409")
+	call("professor", "course activate 1", "active")
+	call("student", "withdraw 1", "OK")
+	call("professor", "roster add 1 1", "OK")
+	call("admin", "roster remove 1 1", "OK")
+	call("admin", "course delete 1", "error:--yes")
+	call("professor", "course delete 1 --yes", "error:403")
+	call("admin", "--json course delete 1 --yes", `"ok":true`)
+	call("student", "--json course list", "[]")
+}
+
+type directory struct{ grant bool }
+
+const userID = "67dc2509-5b13-44d1-bb1e-fe0a085c93fe"
+
+func (d *directory) Lookup(ctx context.Context, actor, name string) (application.DirectoryUser, error) {
+	return application.DirectoryUser{ID: userID, Username: name, Roles: []string{"student"}}, nil
+}
+func (d *directory) SetRole(ctx context.Context, actor, id, role string, grant bool) error {
+	if id != userID || role != "professor" {
+		return fmt.Errorf("unexpected role or target")
+	}
+	d.grant = grant
+	return nil
+}
+
+func TestDirectory(t *testing.T) {
+	d := &directory{}
+	mux, err := api.NewMux(nil, service.NewWithDirectory(memory.New(), d), api.AuthConfig{DevMode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(devel.New(devel.Config{}).Wrap(mux))
+	defer server.Close()
+	t.Setenv("MCM_URL", server.URL)
+	t.Setenv("MCM_TOKEN", "")
+	t.Setenv("MCM_DEV_USER", "sub=0480784a-39ba-439d-8a03-ad86ec429acc&roles=admin")
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"user", "get", "a+b"}, &out, io.Discard); err != nil || !strings.Contains(out.String(), "a+b") {
+		t.Fatalf("%v %q", err, out.String())
+	}
+	for _, op := range []string{"grant", "revoke"} {
+		if err := run(t.Context(), []string{"user", op, userID, "professor"}, &out, io.Discard); err != nil || d.grant != (op == "grant") {
+			t.Fatalf("%s: %v", op, err)
+		}
+	}
+}
+
+func TestBearerAndRedirect(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test" {
+			t.Error("missing bearer token")
+		}
+		if r.URL.Path != "/api/me" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		http.Redirect(w, r, "/other", 307)
+	}))
+	defer srv.Close()
+	t.Setenv("MCM_TOKEN", "test")
+	t.Setenv("MCM_DEV_USER", "")
+	t.Setenv("MCM_URL", srv.URL)
+	err := run(t.Context(), []string{"dashboard"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "307") {
+		t.Fatalf("redirect: %v", err)
+	}
+}

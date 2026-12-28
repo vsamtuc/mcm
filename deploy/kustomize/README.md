@@ -145,3 +145,18 @@ through the [MCM API](../../README.md#managing-roles-through-the-mcm-api).
 After verifying delegation, retire the former `mcm-role-manager` client and
 its matching Kubernetes Secret if migrating from the service-account setup.
 No Keycloak management secret belongs in the API deployment.
+
+## CLI login
+
+The realm import enables the OAuth 2.0 Device Authorization Grant and includes the exact redirect URI
+`http://127.0.0.1:8765/callback` for the public MCM client. For an existing
+local Minikube realm run `scripts/configure-dev-cli.sh` from the repository
+root. It uses kubectl and jq to enable device login and append the URI if
+missing. It preserves the existing browser redirects. This step does not require restarting Keycloak.
+
+For a separately managed realm, add the same loopback URI to the MCM
+client's valid redirects. Enable the OAuth 2.0 Device Authorization Grant
+on that client for `mcmctl login --device`. Keep authorization code flow
+and PKCE S256 enabled. Use the public HTTPS realm and MCM URLs for shared deployments.
+The callback listens only on the workstation running the CLI. See the
+[CLI guide](../../cmd/mcmctl/README.md) for examples.

@@ -1,0 +1,211 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/url"
+	"strconv"
+	"strings"
+	"text/tabwriter"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/vsamtuc/mcm/pkg/application"
+	"github.com/vsamtuc/mcm/pkg/course"
+)
+
+func number(s string) bool {
+	n, err := strconv.ParseInt(s, 10, 64)
+	return err == nil && n > 0 && strconv.FormatInt(n, 10) == s
+}
+
+func (c *cli) command(a []string) error {
+	switch a[0] {
+	case "dashboard":
+		if len(a) == 1 {
+			return c.request("GET", "/api/me", nil, &application.Dashboard{})
+		}
+	case "course":
+		return c.courses(a[1:])
+	case "enroll", "withdraw":
+		if len(a) == 2 && number(a[1]) {
+			method := "PUT"
+			if a[0] == "withdraw" {
+				method = "DELETE"
+			}
+			return c.request(method, "/api/me/courses/"+a[1], nil, nil)
+		}
+	case "roster", "instructor":
+		if len(a) < 3 || !number(a[2]) {
+			break
+		}
+		path := "/api/courses/" + a[2]
+		if a[0] == "roster" {
+			path += "/students"
+			if a[1] == "list" && len(a) == 3 {
+				return c.request("GET", path, nil, &[]course.RosterEntry{})
+			}
+			if len(a) == 4 && number(a[3]) {
+				if a[1] == "add" {
+					return c.request("PUT", path+"/"+a[3], nil, nil)
+				}
+				if a[1] == "remove" {
+					return c.request("DELETE", path+"/"+a[3], nil, nil)
+				}
+			}
+			break
+		}
+		path += "/instructors"
+		if len(a) < 4 || !number(a[3]) {
+			break
+		}
+		if a[1] == "remove" && len(a) == 4 {
+			return c.request("DELETE", path+"/"+a[3], nil, &course.Course{})
+		}
+		if a[1] == "add" && len(a) <= 5 {
+			role := "primary"
+			if len(a) == 5 {
+				role = a[4]
+			}
+			if role != "primary" && role != "assistant" {
+				return errors.New("expected primary or assistant")
+			}
+			id, _ := strconv.ParseInt(a[3], 10, 64)
+			return c.request("POST", path, course.Instructor{ProfessorID: id, Role: role}, &course.Course{})
+		}
+	case "user":
+		if len(a) == 3 && a[1] == "get" {
+			return c.request("GET", "/api/users?username="+url.QueryEscape(a[2]), nil, &application.DirectoryUser{})
+		}
+		if len(a) != 4 || !application.IsMCMRole(a[3]) {
+			break
+		}
+		id, err := uuid.Parse(a[2])
+		if err != nil || id.String() != a[2] || id == uuid.Nil {
+			return errors.New("use the UUID shown by user get")
+		}
+		path := "/api/users/" + id.String() + "/roles/" + a[3]
+		if a[1] == "grant" {
+			return c.request("PUT", path, nil, nil)
+		}
+		if a[1] == "revoke" && a[3] != "student" {
+			return c.request("DELETE", path, nil, nil)
+		}
+	}
+	return errors.New("invalid arguments, see mcmctl help")
+}
+
+func (c *cli) courses(a []string) error {
+	const root = "/api/courses"
+	if len(a) == 1 {
+		if a[0] == "mine" {
+			var dashboard application.Dashboard
+			if err := c.do("GET", "/api/me", nil, &dashboard); err != nil {
+				return err
+			}
+			return c.print(&dashboard.Courses)
+		}
+		paths := map[string]string{"list": root, "available": "/api/me/available-courses"}
+		if p := paths[a[0]]; p != "" {
+			return c.request("GET", p, nil, &[]course.Course{})
+		}
+	}
+	if len(a) > 0 && a[0] == "create" {
+		return c.courseFields("POST", root, a[1:])
+	}
+	if len(a) < 2 || !number(a[1]) {
+		return errors.New("expected course command and positive course ID, see mcmctl help")
+	}
+	path := root + "/" + a[1]
+	switch a[0] {
+	case "delete":
+		if len(a) != 3 || a[2] != "--yes" {
+			return errors.New("course deletion removes enrollments and teams, append --yes to confirm")
+		}
+		return c.request("DELETE", path, nil, nil)
+	case "update":
+		return c.courseFields("PUT", path, a[2:])
+	case "get", "activate", "deactivate":
+		if len(a) != 2 {
+			break
+		}
+		if a[0] == "get" {
+			return c.request("GET", path, nil, &course.Course{})
+		}
+		return c.request("PUT", path, map[string]bool{"active": a[0] == "activate"}, &course.Course{})
+	}
+	return errors.New("invalid course arguments, see mcmctl help")
+}
+
+func (c *cli) courseFields(method, path string, args []string) error {
+	f := flag.NewFlagSet("course", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	for _, key := range []string{"code", "title", "term", "deadline"} {
+		f.String(key, "", key)
+	}
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	fields := map[string]string{}
+	f.Visit(func(v *flag.Flag) { fields[v.Name] = strings.TrimSpace(v.Value.String()) })
+	if f.NArg() != 0 || len(fields) == 0 {
+		return errors.New("expected course fields, see mcmctl help")
+	}
+	for _, key := range []string{"code", "title", "term", "deadline"} {
+		if v, ok := fields[key]; (method == "POST" || ok) && v == "" {
+			return fmt.Errorf("--%s is required", key)
+		}
+	}
+	if raw, ok := fields["deadline"]; ok {
+		if _, err := time.Parse(time.RFC3339, raw); err != nil {
+			return errors.New("use an RFC3339 deadline with time zone, e.g. 2030-10-10T12:00:00Z")
+		}
+		delete(fields, "deadline")
+		fields["add_drop_deadline"] = raw
+	}
+	return c.request(method, path, fields, &course.Course{})
+}
+
+func (c *cli) print(value any) error {
+	if c.json {
+		return json.NewEncoder(c.out).Encode(value)
+	}
+	w := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
+	courses := func(items []course.Course) {
+		fmt.Fprintln(w, "ID\tCODE\tTITLE\tTERM\tSTATUS\tADD/DROP (UTC)\tINSTRUCTORS")
+		for _, item := range items {
+			status := "inactive"
+			if item.Active {
+				status = "active"
+			}
+			var instructors []string
+			for _, i := range item.Instructors {
+				instructors = append(instructors, fmt.Sprintf("%d (%s)", i.ProfessorID, clean(i.Role)))
+			}
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", item.ID, clean(item.Code), clean(item.Title), clean(item.Term), status, item.AddDropDeadline.UTC().Format(time.RFC3339), strings.Join(instructors, ", "))
+		}
+	}
+	switch v := value.(type) {
+	case *application.Dashboard:
+		fmt.Fprintf(w, "%s · roles %s\n", clean(v.Username), clean(strings.Join(v.Roles, ", ")))
+		if v.AcademicID != 0 {
+			fmt.Fprintf(w, "Academic ID %d\n", v.AcademicID)
+		}
+		courses(v.Courses)
+	case *course.Course:
+		courses([]course.Course{*v})
+	case *[]course.Course:
+		courses(*v)
+	case *[]course.RosterEntry:
+		fmt.Fprintln(w, "STUDENT ID\tUSERNAME\tUNIVERSITY ID")
+		for _, s := range *v {
+			fmt.Fprintf(w, "%d\t%s\t%s\n", s.StudentID, clean(s.Username), clean(s.UniversityID))
+		}
+	case *application.DirectoryUser:
+		fmt.Fprintf(w, "USERNAME\tUUID\tEFFECTIVE ROLES\tDIRECT ROLES\n%s\t%s\t%s\t%s\n", clean(v.Username), clean(v.ID), clean(strings.Join(v.Roles, ", ")), clean(strings.Join(v.DirectRoles, ", ")))
+	}
+	return w.Flush()
+}
