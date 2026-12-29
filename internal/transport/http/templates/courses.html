@@ -26,14 +26,25 @@
   <label>Course code<input class="input input-bordered w-full" name="code" maxlength="16" required value="{{if .}}{{.Code}}{{end}}"></label>
   <label>Title<input class="input input-bordered w-full" name="title" required value="{{if .}}{{.Title}}{{end}}"></label>
   <label>Term<input class="input input-bordered w-full" name="term" maxlength="16" required value="{{if .}}{{.Term}}{{end}}"></label>
+  <label>Team formation
+    <select name="team_formation_policy" class="select select-bordered w-full">
+      <option value="student" {{if and . (eq .TeamPolicy "student")}}selected{{end}}>Students finalize by unanimous agreement</option>
+      <option value="approval" {{if and . (eq .TeamPolicy "approval")}}selected{{end}}>Students form teams for instructor approval</option>
+      <option value="instructor" {{if and . (eq .TeamPolicy "instructor")}}selected{{end}}>Instructors form teams</option>
+    </select>
+  </label>
+  <label>Minimum students per team<input type="number" min="1" class="input input-bordered w-full" name="min_team_size" required value="{{if .}}{{.MinTeamSize}}{{else}}1{{end}}"></label>
+  <label>Maximum students per team<input type="number" min="1" class="input input-bordered w-full" name="max_team_size" required value="{{if .}}{{.MaxTeamSize}}{{else}}4{{end}}"></label>
+  <label>Formation deadline (UTC, optional)<input type="datetime-local" class="input input-bordered w-full" name="team_lock_date" value="{{if .}}{{with .TeamLockDate}}{{.UTC.Format "2006-01-02T15:04"}}{{end}}{{end}}"></label>
   <label>Add/drop deadline (UTC)<input type="datetime-local" class="input input-bordered w-full" name="add_drop_deadline" required value="{{if .}}{{.AddDropDeadline.UTC.Format "2006-01-02T15:04"}}{{end}}"></label>
 </div>
 {{end}}
 
 {{define "detail_content"}}
 <section class="space-y-6">
+  {{if .Error}}<div role="alert" class="alert alert-error">{{.Error}}</div>{{end}}
   <a class="link" href="/courses">All managed courses</a>
-  <h1 class="text-3xl font-bold">{{.Title}}</h1>
+  <div class="flex flex-wrap justify-between gap-4"><h1 class="text-3xl font-bold">{{.Title}}</h1><a class="btn" href="/courses/{{.Course.ID}}/teams">Manage teams</a></div>
   <form method="post" action="/courses/{{.Course.ID}}" class="bg-base-100 rounded-box p-6 space-y-4 shadow-sm">
     {{template "fields" .Course}}
     <label>Status
@@ -48,26 +59,28 @@
     <h2 class="text-xl font-semibold">Students ({{len .Roster}})</h2>
     {{range .Roster}}
       <form class="flex justify-between items-center" method="post" action="/courses/{{$.Course.ID}}/students/remove">
-        <span>{{.Username}} · #{{.StudentID}}{{if .UniversityID}} · {{.UniversityID}}{{end}}</span>
+        <span>{{.Username}}{{if .UniversityID}} · {{.UniversityID}}{{end}}</span>
         <button class="btn btn-sm btn-outline" name="student_id" value="{{.StudentID}}">Remove</button>
       </form>
     {{else}}<p>No students enrolled.</p>{{end}}
     <form method="post" action="/courses/{{.Course.ID}}/students/add" class="flex flex-wrap gap-2">
-      <label>MCM student ID <input class="input input-bordered w-28" type="number" min="1" name="student_id" required></label>
+      <label>Student username <input class="input input-bordered" autocomplete="off" list="student-names" name="username" required></label>
+      <datalist id="student-names">{{range .StudentOptions}}<option value="{{.}}"></option>{{end}}</datalist>
       <button class="btn">Add student</button>
     </form>
-    <p class="text-sm">Staff can change the roster even when enrollment is closed.</p>
+    <p class="text-sm">Students and professors appear after their first MCM sign-in. Staff can change the roster even when enrollment is closed.</p>
   </div>
   <div class="bg-base-100 rounded-box p-6 space-y-4 shadow-sm">
     <h2 class="text-xl font-semibold">Instructors</h2>
     {{range .Course.Instructors}}
       <form class="flex justify-between items-center" method="post" action="/courses/{{$.Course.ID}}/instructors/{{.ProfessorID}}/remove">
-        <span>Professor #{{.ProfessorID}} · {{.Role}}</span>
+        <span>{{index $.Professors .ProfessorID}} · {{.Role}}</span>
         <button class="btn btn-sm btn-outline">Remove</button>
       </form>
     {{else}}<p>No instructors assigned.</p>{{end}}
     <form method="post" action="/courses/{{.Course.ID}}/instructors" class="flex flex-wrap gap-2">
-      <label>MCM professor ID <input class="input input-bordered w-28" type="number" min="1" name="professor_id" required></label>
+      <label>Professor username <input class="input input-bordered" autocomplete="off" list="professor-names" name="username" required></label>
+      <datalist id="professor-names">{{range .ProfessorOptions}}<option value="{{.}}"></option>{{end}}</datalist>
       <select aria-label="Instructor role" class="select select-bordered" name="role"><option value="primary">Primary</option><option value="assistant">Assistant</option></select>
       <button class="btn">Add instructor</button>
     </form>

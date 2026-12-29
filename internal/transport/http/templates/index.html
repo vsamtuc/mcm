@@ -11,10 +11,13 @@
     </div>
     <div class="grid md:grid-cols-2 gap-4">
       {{range .Courses}}
-        <a class="rounded-box bg-base-100 p-6 shadow-sm hover:bg-base-200" href="{{if $.Staff}}/courses/{{.ID}}{{else}}/enroll{{end}}">
+        <article class="rounded-box bg-base-100 p-6 shadow-sm space-y-3">
+          <a class="block hover:underline" href="{{if $.Staff}}/courses/{{.ID}}{{else}}/enroll{{end}}">
           {{template "summary" .}}
           {{if not .Active}}<span class="badge">Inactive</span>{{end}}
-        </a>
+          </a>
+          <a class="btn btn-sm btn-outline" href="/courses/{{.ID}}/teams">Teams</a>
+        </article>
       {{else}}<p>{{if .Staff}}No courses to manage yet.{{else}}You haven’t enrolled in any courses yet.{{end}}</p>{{end}}
     </div>
   {{else}}<p>Contact an administrator for access to courses.</p>{{end}}

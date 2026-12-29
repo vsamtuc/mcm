@@ -135,7 +135,7 @@ func openDB(t *testing.T, dsn string) *sql.DB {
 
 func applyMigrations(t *testing.T, db *sql.DB) {
 	t.Helper()
-	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql", "0003_enrollment.up.sql")
+	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql")
 }
 
 func applyFiles(t *testing.T, db *sql.DB, files ...string) {
@@ -187,7 +187,7 @@ func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
  INSERT INTO course_enrollments (course_id,student_id) VALUES (1,1);`); err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db, "0002_resource_ownership.up.sql", "0003_enrollment.up.sql")
+	applyFiles(t, db, "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql")
 	store := New(db)
 	seedProfessor(t, db)
 	students, err := store.ListStudents(ctx)
@@ -198,11 +198,11 @@ func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
 	if err != nil || len(courses) != 1 || !courses[0].Active || !courses[0].CreatedAt.Equal(courses[0].UpdatedAt) {
 		t.Fatalf("courses %v, error %v", courses, err)
 	}
-	team, err := store.CreateTeam(ctx, course.CreateTeamInput{CourseID: courses[0].ID, Name: "Alpha"})
+	team, err := store.ApplyTeamChange(ctx, courses[0].ID, 0, course.TeamChange{Action: "create", Name: "Alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.AddTeamMember(ctx, team.ID, students[0].ID); err != nil {
+	if _, err := store.ApplyTeamChange(ctx, courses[0].ID, 0, course.TeamChange{Action: "add", TeamID: team.ID, StudentID: students[0].ID}); err != nil {
 		t.Fatal(err)
 	}
 	ids, err := store.StudentTeamIDs(ctx, courses[0].ID, students[0].ID)
@@ -249,7 +249,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db, "0002_resource_ownership.up.sql")
+	applyFiles(t, db, "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql")
 	st := New(db)
 	r, err := st.GetResource(ctx, 1)
 	if err != nil || r.OwnerID != 0 {
@@ -259,7 +259,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 	if err != nil || c.Active {
 		t.Fatalf("legacy course %+v, error %v", c, err)
 	}
-	applyFiles(t, db, "0002_resource_ownership.down.sql", "0002_resource_ownership.up.sql")
+	applyFiles(t, db, "0004_team_lifecycle.down.sql", "0003_enrollment.down.sql", "0002_resource_ownership.down.sql", "0002_resource_ownership.up.sql")
 }
 
 func TestConcurrentFirstAccess(t *testing.T) {
@@ -302,7 +302,7 @@ func TestEnrollmentWindow(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO courses (code,title,term,add_drop_deadline,team_lock_date) VALUES ('TEST','Test','Fall',NOW(),NOW())`); err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db, "0003_enrollment.up.sql")
+	applyFiles(t, db, "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql")
 	s := New(db)
 	const sub = "00000000-0000-0000-0000-000000000022"
 	if err := s.EnsureStudent(ctx, sub, "alex"); err != nil {
@@ -345,5 +345,150 @@ func TestEnrollmentWindow(t *testing.T) {
 	if mine, err := s.StudentCourses(ctx, id); err != nil || len(mine) != 0 {
 		t.Fatalf("courses %v: %v", mine, err)
 	}
-	applyFiles(t, db, "0003_enrollment.down.sql")
+	applyFiles(t, db, "0004_team_lifecycle.down.sql", "0003_enrollment.down.sql")
+}
+
+func TestConcurrentTeamInvitations(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := t.Context()
+	db := openDB(t, testpg.Start(ctx, t).ConnURI())
+	applyMigrations(t, db)
+	s := New(db)
+	size := 2
+	c, err := s.CreateCourse(ctx, course.CreateCourseInput{Code: "CS1", Title: "Systems", Term: "Spring", AddDropDeadline: time.Now().Add(time.Hour), MaxTeamSize: &size})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, sub := range []string{"00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003"} {
+		if err = s.EnsureStudent(ctx, sub, sub); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.SetSelfEnrollment(ctx, c.ID, int64(i+1), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	team, err := s.ApplyTeamChange(ctx, c.ID, 1, course.TeamChange{Action: "create", Name: "Alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sid := range []int64{2, 3} {
+		if _, err = s.ApplyTeamChange(ctx, c.ID, 1, course.TeamChange{TeamID: team.ID, Action: "invite", StudentID: sid}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	results := make(chan error, 2)
+	for _, sid := range []int64{2, 3} {
+		go func() {
+			_, err := s.ApplyTeamChange(ctx, c.ID, sid, course.TeamChange{TeamID: team.ID, Action: "accept"})
+			results <- err
+		}()
+	}
+	a, b := <-results, <-results
+	if !(a == nil && errors.Is(b, course.ErrTeamFull) || b == nil && errors.Is(a, course.ErrTeamFull)) {
+		t.Fatalf("expected one successful acceptance: %v %v", a, b)
+	}
+	teams, err := s.ListTeams(ctx, c.ID)
+	if err != nil || len(teams) != 1 || len(teams[0].Members) != 2 || len(teams[0].Invitations) != 1 {
+		t.Fatalf("state %+v %v", teams, err)
+	}
+	one := 1
+	if _, err = s.UpdateCourse(ctx, c.ID, course.UpdateCourseInput{MaxTeamSize: &one}); !errors.Is(err, course.ErrTeamSize) {
+		t.Fatalf("shrink: %v", err)
+	}
+	if err = s.UnenrollStudent(ctx, c.ID, teams[0].Invitations[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetSelfEnrollment(ctx, c.ID, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	teams, err = s.ListTeams(ctx, c.ID)
+	if err != nil || len(teams[0].Members) != 1 || len(teams[0].Invitations) != 0 {
+		t.Fatalf("after withdrawal %+v %v", teams, err)
+	}
+}
+
+func TestTeamLifecycle(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := t.Context()
+	db := openDB(t, testpg.Start(ctx, t).ConnURI())
+	applyMigrations(t, db)
+	s := New(db)
+	size := 2
+	c, err := s.CreateCourse(ctx, course.CreateCourseInput{Code: "LAB", Title: "Lab", Term: "Spring", TeamPolicy: course.ApprovalPolicy, MinTeamSize: &size, MaxTeamSize: &size, AddDropDeadline: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, sub := range []string{"00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002", "00000000-0000-0000-0000-000000000003"} {
+		if err = s.EnsureStudent(ctx, sub, sub); err != nil {
+			t.Fatal(err)
+		}
+		if err = s.SetSelfEnrollment(ctx, c.ID, int64(i+1), true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	team, err := s.ApplyTeamChange(ctx, c.ID, 1, course.TeamChange{Action: "create", Name: "A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := func(actor int64, action string, sid int64, want string) {
+		t.Helper()
+		updated, err := s.ApplyTeamChange(ctx, c.ID, actor, course.TeamChange{Action: action, TeamID: team.ID, StudentID: sid, ReplacementID: 3})
+		if err != nil || updated.Status != want {
+			t.Fatalf("%s: %+v %v", action, updated, err)
+		}
+	}
+	change(0, "add", 2, "forming")
+	change(1, "ready", 0, "forming")
+	change(2, "ready", 0, "pending")
+	if err = s.SetSelfEnrollment(ctx, c.ID, 1, false); !errors.Is(err, course.ErrTeamWithdrawal) {
+		t.Fatalf("withdraw: %v", err)
+	}
+	change(0, "reject", 0, "forming")
+	change(2, "ready", 0, "forming")
+	change(1, "ready", 0, "pending")
+	class, err := s.CreateResourceClass(ctx, resource.ResourceClass{Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	set, err := s.CreateResourceSet(ctx, resource.ResourceSet{ResourceClassID: class.ID, CourseID: c.ID, OwnerType: resource.OwnerTypeTeam})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := resource.Resource{ResourceSetID: set.ID, OwnerID: team.ID}
+	if _, err = s.AcquireTeamResource(ctx, c.ID, 1, r); !errors.Is(err, course.ErrFinalizedOnly) {
+		t.Fatal(err)
+	}
+	change(0, "approve", 0, "finalized")
+	if rs, err := s.ListResourcesBySet(ctx, set.ID); err != nil || len(rs) != 0 {
+		t.Fatal("automatic allocation")
+	}
+	owned, err := s.AcquireTeamResource(ctx, c.ID, 1, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DeleteCourse(ctx, c.ID); !errors.Is(err, course.ErrTeamResources) {
+		t.Fatalf("course deletion: %v", err)
+	}
+	change(0, "replace", 2, "finalized")
+	if _, err = s.AcquireTeamResource(ctx, c.ID, 2, r); !errors.Is(err, course.ErrForbidden) {
+		t.Fatal(err)
+	}
+	if _, err = s.ApplyTeamChange(ctx, c.ID, 0, course.TeamChange{TeamID: team.ID, Action: "disband"}); !errors.Is(err, course.ErrTeamResources) {
+		t.Fatal(err)
+	}
+	if err = s.DeleteResource(ctx, owned.ID); err != nil {
+		t.Fatal(err)
+	}
+	change(0, "disband", 0, "disbanded")
+	if ids, err := s.StudentTeamIDs(ctx, c.ID, 1); err != nil || len(ids) > 0 {
+		t.Fatal("stale membership")
+	}
+	replacement, err := s.ApplyTeamChange(ctx, c.ID, 1, course.TeamChange{Action: "create", Name: "A"})
+	if err != nil || replacement.ID == team.ID {
+		t.Fatalf("replacement: %+v %v", replacement, err)
+	}
 }

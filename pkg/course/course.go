@@ -8,6 +8,10 @@ import (
 
 // Course represents a course offering students can enroll in.
 type Course struct {
+	MinTeamSize     int          `json:"min_team_size,omitempty"`
+	TeamPolicy      string       `json:"team_formation_policy,omitempty"`
+	MaxTeamSize     int          `json:"max_team_size,omitempty"`
+	TeamLockDate    *time.Time   `json:"team_lock_date,omitempty"`
 	AddDropDeadline time.Time    `json:"add_drop_deadline"`
 	ID              int64        `json:"id"`
 	Code            string       `json:"code"`
@@ -27,6 +31,10 @@ type Instructor struct {
 
 // CreateCourseInput captures the fields required to create a course.
 type CreateCourseInput struct {
+	MinTeamSize     *int         `json:"min_team_size,omitempty"`
+	TeamPolicy      string       `json:"team_formation_policy,omitempty"`
+	MaxTeamSize     *int         `json:"max_team_size,omitempty"`
+	TeamLockDate    *time.Time   `json:"team_lock_date,omitempty"`
 	AddDropDeadline time.Time    `json:"add_drop_deadline"`
 	Code            string       `json:"code"`
 	Title           string       `json:"title"`
@@ -36,6 +44,11 @@ type CreateCourseInput struct {
 
 // UpdateCourseInput contains fields that can be patched on a course.
 type UpdateCourseInput struct {
+	MinTeamSize     *int          `json:"min_team_size,omitempty"`
+	TeamPolicy      string        `json:"team_formation_policy,omitempty"`
+	ClearTeamLock   bool          `json:"clear_team_lock,omitempty"`
+	MaxTeamSize     *int          `json:"max_team_size,omitempty"`
+	TeamLockDate    *time.Time    `json:"team_lock_date,omitempty"`
 	Active          *bool         `json:"active"`
 	AddDropDeadline *time.Time    `json:"add_drop_deadline"`
 	Code            *string       `json:"code"`
@@ -43,6 +56,71 @@ type UpdateCourseInput struct {
 	Term            *string       `json:"term"`
 	Instructors     *[]Instructor `json:"instructors"`
 }
+
+func (c Course) TeamsOpen(now time.Time) bool {
+	return c.TeamPolicy != InstructorPolicy && c.Active && (c.TeamLockDate == nil || now.Before(*c.TeamLockDate))
+}
+
+const (
+	DefaultTeamSize  = 4
+	StudentPolicy    = "student"
+	ApprovalPolicy   = "approval"
+	InstructorPolicy = "instructor"
+)
+
+func (i CreateCourseInput) Minimum() int {
+	if i.MinTeamSize == nil {
+		return 1
+	}
+	return *i.MinTeamSize
+}
+func (i CreateCourseInput) Policy() string {
+	if i.TeamPolicy == "" {
+		return StudentPolicy
+	}
+	return i.TeamPolicy
+}
+
+func validPolicy(p string) bool {
+	return p == StudentPolicy || p == ApprovalPolicy || p == InstructorPolicy
+}
+
+var ErrPolicy = errors.New("team formation policy must be student, approval or instructor")
+
+// Check the resulting range against current teams before changing course settings.
+func (c Course) WithTeamSettings(i UpdateCourseInput, teams []Team) (Course, error) {
+	if i.MinTeamSize != nil {
+		c.MinTeamSize = *i.MinTeamSize
+	}
+	if i.MaxTeamSize != nil {
+		c.MaxTeamSize = *i.MaxTeamSize
+	}
+	if i.TeamPolicy != "" {
+		c.TeamPolicy = i.TeamPolicy
+	}
+	if c.MinTeamSize > c.MaxTeamSize {
+		return c, ErrTeamSize
+	}
+	for _, t := range teams {
+		if t.Status == Disbanded {
+			continue
+		}
+		if len(t.Members) > c.MaxTeamSize || (t.Status != Forming && len(t.Members) < c.MinTeamSize) {
+			return c, ErrTeamSize
+		}
+	}
+	return c, nil
+}
+
+func (input CreateCourseInput) TeamSize() int {
+	if input.MaxTeamSize == nil {
+		return DefaultTeamSize
+	}
+	return *input.MaxTeamSize
+}
+
+var ErrTeamSize = errors.New("team sizes must satisfy 1 ≤ minimum ≤ maximum and accommodate existing teams")
+var ErrTeamLockDate = errors.New("team lock cannot precede the add/drop deadline")
 
 func (c Course) EnrollmentOpen(now time.Time) bool {
 	return c.Active && now.Before(c.AddDropDeadline)
@@ -65,6 +143,15 @@ var (
 
 // ValidateCreate ensures the input has minimally acceptable data.
 func ValidateCreate(input CreateCourseInput) error {
+	if !validPolicy(input.Policy()) {
+		return ErrPolicy
+	}
+	if input.Minimum() < 1 || input.TeamSize() < input.Minimum() {
+		return ErrTeamSize
+	}
+	if input.TeamLockDate != nil && input.TeamLockDate.Before(input.AddDropDeadline) {
+		return ErrTeamLockDate
+	}
 	if input.AddDropDeadline.IsZero() {
 		return ErrDeadlineRequired
 	}
@@ -85,7 +172,16 @@ func ValidateUpdate(input UpdateCourseInput) error {
 	if input.AddDropDeadline != nil && input.AddDropDeadline.IsZero() {
 		return ErrDeadlineRequired
 	}
-	if input.Active == nil && input.AddDropDeadline == nil && input.Code == nil && input.Title == nil && input.Term == nil && input.Instructors == nil {
+	if input.TeamPolicy != "" && !validPolicy(input.TeamPolicy) {
+		return ErrPolicy
+	}
+	if input.MinTeamSize != nil && *input.MinTeamSize < 1 || input.MaxTeamSize != nil && *input.MaxTeamSize < 1 {
+		return ErrTeamSize
+	}
+	if input.ClearTeamLock && input.TeamLockDate != nil {
+		return errors.New("cannot set and clear the team lock together")
+	}
+	if input.MinTeamSize == nil && input.TeamPolicy == "" && input.TeamLockDate == nil && !input.ClearTeamLock && input.MaxTeamSize == nil && input.Active == nil && input.AddDropDeadline == nil && input.Code == nil && input.Title == nil && input.Term == nil && input.Instructors == nil {
 		return errors.New("no fields provided for update")
 	}
 	if input.Code != nil && strings.TrimSpace(*input.Code) == "" {

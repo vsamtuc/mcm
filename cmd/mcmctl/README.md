@@ -108,6 +108,57 @@ mcmctl course mine
 mcmctl withdraw 1
 ```
 
+## Teams
+
+Use the numeric course, team and MCM student IDs. For example, an enrolled
+student on course 1 creates a team, then uses its returned ID (3 here) to
+invite a classmate whose dashboard shows student ID 17.
+
+```sh
+mcmctl team create 1 "Red Team"
+mcmctl team invite 1 3 17
+```
+
+As the invited student, list invitations and accept one.
+
+```sh
+mcmctl team list 1
+mcmctl team accept 1 3
+mcmctl team ready 1 3
+```
+
+Use `team decline 1 3` to decline, `team leave 1 3` to leave after joining,
+or `team cancel 1 3 17` as a member or manager to cancel a pending invitation.
+Use `team unready 1 3` to withdraw readiness while still forming.
+The final vote finalizes a student-managed team or submits an approval
+request. The `instructor` policy disables student formation actions.
+The formation deadline applies only to student changes.
+
+Course managers can use the following commands. Use `--team-lock none`
+on update to clear a deadline. An instructor can finalize a forming team
+directly, or approve or reject a pending team.
+
+```sh
+mcmctl course update 1 --team-policy approval --min-team-size 2 --max-team-size 5 --team-lock 2030-10-20T12:00:00Z
+mcmctl roster list 1 --unassigned
+mcmctl team list 1 --status pending
+mcmctl team get 1 3
+mcmctl team rename 1 3 "Blue Team"
+mcmctl team add 1 3 21
+mcmctl team remove 1 3 21
+mcmctl team replace 1 3 17 21
+```
+
+Choose the appropriate action for the team state from `team finalize 1 3`,
+`team approve 1 3`, or `team reject 1 3`. Finalized membership edits keep the
+team finalized. Replacement works even if minimum and maximum are equal.
+
+For a finalized team, `team get` shows available resource set IDs and existing
+allocations. As a member run `mcmctl team acquire 1 3 5` to request a resource
+from set 5. As a manager release an allocation by resource ID with
+`mcmctl team release 1 3 12 --yes`. After releasing all allocations,
+`mcmctl team disband 1 3 --yes` permanently retires the team.
+
 ## Manage roles as an MCM admin
 
 Use the Keycloak UUID from the exact username lookup. Grants keep other

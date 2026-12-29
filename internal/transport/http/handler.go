@@ -148,6 +148,7 @@ func NewMux(schemaReady func() bool, appSvc application.Service, authCfg AuthCon
 		_, _ = w.Write([]byte(greet.Hello("world")))
 	})
 	registerEnrollmentRoutes(mux, uiCourses)
+	registerTeamRoutes(mux, uiCourses)
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case LoginPath, LogoutPath, CallbackPath, "/readyz", "/livez":
@@ -397,7 +398,12 @@ func (h *coursePageHandler) createCourse(w http.ResponseWriter, r *http.Request)
 		h.renderCourses(w, r, err.Error())
 		return
 	}
-	input := course.CreateCourseInput{AddDropDeadline: deadline,
+	fields, err := teamFields(r)
+	if err != nil {
+		h.renderCourses(w, r, err.Error())
+		return
+	}
+	input := course.CreateCourseInput{TeamPolicy: fields.TeamPolicy, MinTeamSize: fields.MinTeamSize, MaxTeamSize: fields.MaxTeamSize, TeamLockDate: fields.TeamLockDate, AddDropDeadline: deadline,
 		Code:  strings.TrimSpace(r.FormValue("code")),
 		Title: strings.TrimSpace(r.FormValue("title")),
 		Term:  strings.TrimSpace(r.FormValue("term")),
@@ -420,18 +426,23 @@ func (h *coursePageHandler) addInstructor(w http.ResponseWriter, r *http.Request
 		h.renderCourses(w, r, "invalid form data")
 		return
 	}
-	profID, err := strconv.ParseInt(strings.TrimSpace(r.FormValue("professor_id")), 10, 64)
-	if err != nil || profID <= 0 {
-		h.renderCourses(w, r, "invalid professor id")
+	d, err := h.service.CourseDirectory(r.Context(), courseID)
+	if err != nil {
+		handleCourseError(w, err)
+		return
+	}
+	profID := d.Professors.Resolve(r.PostFormValue("username"))
+	if profID == 0 {
+		h.renderDetail(w, r, courseID, "Enter a unique professor username. The professor must sign in to MCM first.")
 		return
 	}
 	role := strings.TrimSpace(r.FormValue("role"))
 	ctx := auth.WithUser(r.Context(), user)
 	if _, err := h.service.AddCourseInstructor(ctx, courseID, course.Instructor{ProfessorID: profID, Role: role}); err != nil {
-		h.renderCourses(w, r, err.Error())
+		h.renderDetail(w, r, courseID, err.Error())
 		return
 	}
-	http.Redirect(w, r, "/courses", http.StatusFound)
+	http.Redirect(w, r, fmt.Sprintf("/courses/%d", courseID), http.StatusSeeOther)
 }
 
 func (h *coursePageHandler) removeInstructor(w http.ResponseWriter, r *http.Request, courseID, professorID int64) {
@@ -656,9 +667,9 @@ func handleCourseError(w http.ResponseWriter, err error) {
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, nil)
-	case errors.Is(err, course.ErrEnrollmentClosed), errors.Is(err, course.ErrDuplicateCode):
+	case teamConflict(err), errors.Is(err, course.ErrEnrollmentClosed), errors.Is(err, course.ErrDuplicateCode):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, course.ErrNotFound):
+	case errors.Is(err, course.ErrTeamMissing), errors.Is(err, course.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, course.ErrUnauthenticated):
 		writeError(w, http.StatusUnauthorized, err.Error())

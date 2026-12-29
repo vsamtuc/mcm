@@ -110,9 +110,34 @@ staff and current memberships for students.
 Keep eligibility in the service so a course code, email whitelist or external
 vetting service can be introduced later. No such vetting is required today.
 
-Teams belong to one course. Team membership and enrollment are separate
-relationships. Team size, lock dates and change requests exist in the schema.
-The complete approval workflow and its UI remain future work.
+### Team membership
+
+The service resolves an enrolled student or a course manager. Primary
+instructors and administrators can manage all teams in their course.
+Students see their own team and their invitations. Managers see previous
+teams and unassigned students too.
+
+The [team transition rules](pkg/course/team.go) run under the course lock in
+both stores. Student changes require an active course before its optional
+formation deadline. Each addition requires current enrollment, no other
+current team in the course and a free place. PostgreSQL records invitations
+in `team_change_requests` with request type `invite`, the sender as
+`requested_by_id`, and the recipient's `student_id` in the payload.
+
+| State | Transitions |
+| --- | --- |
+| `forming` | Unanimous readiness finalizes under `student` or submits under `approval`. Only managers assemble teams under `instructor`. Managers can finalize eligible teams directly. |
+| `pending` | Approval finalizes. Rejection or a manager membership change resets to forming. |
+| `finalized` | Managers can change membership within size bounds. No reopening. |
+| `disbanded` | Terminal. Members remain in history and can join other teams. |
+
+Any current team can be disbanded after release of its resources. No timer
+changes team status. Membership changes clear consent, tracked through
+`team_memberships.ready_at`. An atomic replacement handles fixed-size teams.
+Finalized teams retain their resource identity through instructor changes.
+Acquisition and disbandment use the same course lock. The member must
+explicitly request each allocation. Future drivers must reconcile external
+access when membership changes.
 
 ## Resources and drivers
 
@@ -126,7 +151,7 @@ The set supplies the owner type. An owner ID alone is ambiguous because
 student, team and course IDs can overlap. A student in a team needs a
 membership identity. Define its lifecycle on team changes before enabling
 that allocation mode. A student can allocate a team resource only when enrolled and assigned to
-exactly one team in the course. Release is restricted to managers.
+exactly one finalized team in the course. Release is restricted to managers.
 The JSON `spec` holds desired configuration and
 `status` holds observed state. Treat both as driver-specific data.
 

@@ -207,24 +207,8 @@ func (s *stubStore) ListTeams(ctx context.Context, courseID int64) ([]course.Tea
 	return nil, nil
 }
 
-func (s *stubStore) CreateTeam(ctx context.Context, input course.CreateTeamInput) (course.Team, error) {
-	return course.Team{}, nil
-}
-
-func (s *stubStore) UpdateTeam(ctx context.Context, teamID int64, input course.UpdateTeamInput) (course.Team, error) {
-	return course.Team{}, nil
-}
-
-func (s *stubStore) DeleteTeam(ctx context.Context, teamID int64) error {
-	return nil
-}
-
-func (s *stubStore) AddTeamMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error) {
-	return course.Team{}, nil
-}
-
-func (s *stubStore) RemoveTeamMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error) {
-	return course.Team{}, nil
+func (*stubStore) ApplyTeamChange(context.Context, int64, int64, course.TeamChange) (course.Team, error) {
+	panic("unexpected team change")
 }
 
 func (s *stubStore) CreateResourceClass(ctx context.Context, rc resource.ResourceClass) (resource.ResourceClass, error) {
@@ -376,13 +360,36 @@ func TestResourceOwnerScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	theirs, err := svc.AllocateResourceForOwner(ctx, shared.ID, team.ID, nil)
+	if _, err = svc.AllocateResourceForOwner(ctx, shared.ID, team.ID, nil); !errors.Is(err, course.ErrForbidden) {
+		t.Fatal(err)
+	}
+	st.SeedStudent(42, "teammate", "Bob")
+	peer := auth.WithUser(context.Background(), auth.User{Subject: "teammate", Roles: []string{"student"}})
+	if err = svc.SetMyEnrollment(peer, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.TeamAddMember(ctx, team.ID, 42); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.AllocateResource(peer, shared.ID, nil); !errors.Is(err, course.ErrFinalizedOnly) {
+		t.Fatalf("forming: %v", err)
+	}
+	if _, err = svc.ChangeTeam(peer, c.ID, course.TeamChange{Action: "ready", TeamID: team.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if rs, err := svc.ListResourcesByTeam(ctx, team.ID); err != nil || len(rs) != 0 {
+		t.Fatal("unexpected automatic resource")
+	}
+	theirs, err := svc.AllocateResource(peer, shared.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	list, err := svc.ListResourcesByStudent(student, team.ID)
 	if err != nil || len(list) != 1 || list[0].ID != mine.ID {
 		t.Fatalf("student: %v %v", list, err)
+	}
+	if err := svc.DeleteTeam(ctx, team.ID); !errors.Is(err, course.ErrTeamResources) {
+		t.Fatalf("delete team owning resources: %v", err)
 	}
 	list, err = svc.ListResourcesByTeam(ctx, team.ID)
 	if err != nil || len(list) != 1 || list[0].ID != theirs.ID {
@@ -418,4 +425,8 @@ func (*stubStore) SetSelfEnrollment(context.Context, int64, int64, bool) error {
 }
 func (*stubStore) CourseRoster(context.Context, int64) ([]course.RosterEntry, error) {
 	panic("unexpected roster")
+}
+
+func (*stubStore) AcquireTeamResource(context.Context, int64, int64, resource.Resource) (resource.Resource, error) {
+	panic("unexpected team allocation")
 }

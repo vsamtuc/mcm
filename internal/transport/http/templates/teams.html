@@ -1,0 +1,150 @@
+{{define "teams_content"}}
+<section class="space-y-6">
+  {{if .Staff}}<a class="link" href="/courses/{{.Course.ID}}">Course and roster</a>
+  {{else}}<a class="link" href="/enroll">My courses</a>{{end}}
+  <h1 class="text-3xl font-bold">{{.Title}}</h1>
+  <div class="space-y-1">
+    <p>{{.Course.Title}} · {{.Course.Term}} · {{.Course.MinTeamSize}}–{{.Course.MaxTeamSize}} students per team</p>
+    <p>{{if eq .Course.TeamPolicy "instructor"}}Instructors assign members and finalize teams.
+      {{else if eq .Course.TeamPolicy "approval"}}When everyone is ready, an instructor reviews the team.
+      {{else}}When everyone is ready, the team is finalized.{{end}}</p>
+    <p>{{with .Course.TeamLockDate}}Formation deadline {{.UTC.Format "02 Jan 2006, 15:04 UTC"}}.{{else}}No formation deadline.{{end}}</p>
+    {{if not .Open}}<p class="font-semibold">Only course managers can change teams.</p>{{end}}
+
+  </div>
+  {{if .Error}}<div role="alert" class="alert alert-error">{{.Error}}</div>{{end}}
+  {{if .Staff}}
+    <datalist id="unassigned">{{range .Unassigned}}<option value="{{.Username}}"></option>{{end}}</datalist>
+    <details class="rounded-box p-4 bg-base-100" open>
+      <summary class="cursor-pointer font-semibold">Unassigned students ({{len .Unassigned}})</summary>
+      <div class="flex flex-wrap gap-3 mt-2">{{range .Unassigned}}<span>{{.Username}}</span>{{else}}All enrolled students have a team.{{end}}</div>
+    </details>
+  {{end}}
+  {{if or .Staff (and .Open (not .HasTeam))}}
+    <form method="post" class="flex flex-wrap items-end gap-3">
+      <label>New team name<input class="input input-bordered block" name="name" required></label>
+      <button class="btn btn-primary" name="action" value="create">Create team</button>
+    </form>
+  {{end}}
+  {{range .Teams}}
+    {{$team := .}}
+    {{$forming := eq .Status "forming"}}
+    {{$current := ne .Status "disbanded"}}
+    {{$studentEdit := and $.Student $.Open $forming}}
+    <article class="bg-base-100 shadow-sm rounded-box p-6 space-y-4">
+      <header class="flex items-center justify-between gap-3">
+        <h2 class="text-xl font-semibold">{{.Name}} · #{{.ID}}</h2>
+        <span class="badge badge-outline">{{.Status}}</span>
+      </header>
+      {{if or $.Staff $.HasTeam}}
+        <h3 class="font-semibold">Members ({{len .Members}}/{{$.Course.MaxTeamSize}})</h3>
+        {{range .Members}}
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span>{{with index $.Names .}}{{.}}{{else}}Former student #{{.}}{{end}}{{if and $.Student (eq $.AcademicID .)}} (you){{end}}
+              {{if $team.IsReady .}} · Ready{{end}}</span>
+            {{if and $.Staff $current}}
+              <div class="flex flex-wrap gap-2">
+                <form method="post">
+                  <input type="hidden" name="team_id" value="{{$team.ID}}">
+                  <input type="hidden" name="student_id" value="{{.}}">
+                  <input class="input input-bordered input-sm" list="unassigned" autocomplete="off" name="username" aria-label="Replacement student username" placeholder="Student username" required>
+                  <button class="btn btn-sm" name="action" value="replace">Replace</button>
+                </form>
+                {{if or (ne $team.Status "finalized") (gt (len $team.Members) $.Course.MinTeamSize)}}
+                  <form method="post">
+                    <input type="hidden" name="team_id" value="{{$team.ID}}">
+                    <input type="hidden" name="student_id" value="{{.}}">
+                    <button class="btn btn-sm btn-outline" name="action" value="remove">Remove</button>
+                  </form>
+                {{end}}
+              </div>
+            {{end}}
+          </div>
+        {{else}}<p>No members yet.</p>{{end}}
+        {{range .Invitations}}
+          <form method="post" class="flex items-center justify-between">
+            <span>Invitation pending · {{index $.Names .}}</span>
+            {{if or $.Staff $studentEdit}}
+              <input type="hidden" name="team_id" value="{{$team.ID}}">
+              <input type="hidden" name="student_id" value="{{.}}">
+              <button class="btn btn-sm btn-outline" name="action" value="cancel">Cancel invitation</button>
+            {{end}}
+          </form>
+        {{end}}
+        {{if and $current (or $studentEdit $.Staff) (lt (len .Members) $.Course.MaxTeamSize)}}
+          <form method="post" class="flex flex-wrap items-end gap-3">
+            <input type="hidden" name="team_id" value="{{.ID}}">
+            <label>Student username <input class="input input-bordered" {{if $.Staff}}list="unassigned"{{end}} autocomplete="off" name="username" required></label>
+            {{if $.Staff}}<button class="btn" name="action" value="add">Add student</button>
+            {{else}}<button class="btn" name="action" value="invite">Invite student</button>{{end}}
+          </form>
+        {{end}}
+        {{if and $forming (not (.InRange $.Course))}}<p>The team needs at least {{$.Course.MinTeamSize}} members to finalize.</p>{{end}}
+        {{if and $.Staff $current}}
+          <form method="post" class="flex flex-wrap items-center gap-3">
+            <input type="hidden" name="team_id" value="{{.ID}}">
+            <input class="input input-bordered" aria-label="Team name" name="name" value="{{.Name}}" required>
+            <button class="btn" name="action" value="rename">Rename</button>
+          </form>
+          <form method="post" class="flex gap-2">
+            <input type="hidden" name="team_id" value="{{.ID}}">
+            {{if eq .Status "pending"}}
+              <button class="btn btn-primary" name="action" value="approve">Approve</button>
+              <button class="btn" name="action" value="reject">Reject and reset readiness</button>
+            {{else if and $forming (.InRange $.Course)}}
+              <button class="btn btn-primary" name="action" value="finalize">Finalize team</button>
+            {{end}}
+          </form>
+          <details><summary class="cursor-pointer">Disband team</summary>
+            <form method="post" class="mt-2">
+              <input type="hidden" name="team_id" value="{{.ID}}">
+              <p>Release all resources first. Disbandment is permanent.</p>
+              <button class="btn btn-error" name="action" value="disband">Confirm disbandment</button>
+            </form>
+          </details>
+        {{else if $studentEdit}}
+          <p>Any membership change resets everyone's readiness.</p>
+          <form method="post" class="flex gap-3">
+            <input type="hidden" name="team_id" value="{{.ID}}">
+            {{if .IsReady $.AcademicID}}<button class="btn" name="action" value="unready">Withdraw readiness</button>
+            {{else if .InRange $.Course}}<button class="btn btn-primary" name="action" value="ready">Mark myself ready</button>{{end}}
+            <button class="btn btn-outline" name="action" value="leave">Leave team</button>
+          </form>
+        {{end}}
+        {{if eq .Status "finalized"}}
+          <h3 class="font-semibold">Team resources</h3>
+          {{range .Resources}}
+            <div class="flex flex-wrap items-center gap-2">
+              <span>{{.Name}} · Set #{{.SetID}}</span>
+              {{if $.Student}}
+                <form method="post">
+                  <input type="hidden" name="team_id" value="{{$team.ID}}">
+                  <input type="hidden" name="set_id" value="{{.SetID}}">
+                  <button class="btn btn-sm" name="action" value="acquire">Acquire resource</button>
+                </form>
+              {{end}}
+              {{range .IDs}}
+                <form method="post">
+                  Resource #{{.}}
+                  {{if $.Staff}}
+                    <input type="hidden" name="team_id" value="{{$team.ID}}">
+                    <input type="hidden" name="resource_id" value="{{.}}">
+                    <button class="btn btn-sm" name="action" value="release">Release</button>
+                  {{end}}
+                </form>
+              {{end}}
+            </div>
+          {{else}}<p>No team resource sets configured.</p>{{end}}
+        {{end}}
+      {{else}}
+        <p>You have been invited to join this team.</p>
+        {{if $.Open}}<form method="post" class="flex gap-2">
+          <input type="hidden" name="team_id" value="{{.ID}}">
+          <button class="btn btn-primary" name="action" value="accept">Accept</button>
+          <button class="btn" name="action" value="decline">Decline</button>
+        </form>{{end}}
+      {{end}}
+    </article>
+  {{else}}<p>{{if .Student}}No team or outstanding invitations.{{else}}No teams in this course yet.{{end}}</p>{{end}}
+</section>
+{{end}}

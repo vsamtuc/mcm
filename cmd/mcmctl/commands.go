@@ -24,6 +24,8 @@ func number(s string) bool {
 
 func (c *cli) command(a []string) error {
 	switch a[0] {
+	case "team":
+		return c.teams(a[1:])
 	case "dashboard":
 		if len(a) == 1 {
 			return c.request("GET", "/api/me", nil, &application.Dashboard{})
@@ -45,6 +47,9 @@ func (c *cli) command(a []string) error {
 		path := "/api/courses/" + a[2]
 		if a[0] == "roster" {
 			path += "/students"
+			if a[1] == "list" && len(a) == 4 && a[3] == "--unassigned" {
+				return c.request("GET", path+"?unassigned=true", nil, &[]course.RosterEntry{})
+			}
 			if a[1] == "list" && len(a) == 3 {
 				return c.request("GET", path, nil, &[]course.RosterEntry{})
 			}
@@ -146,20 +151,57 @@ func (c *cli) courseFields(method, path string, args []string) error {
 	for _, key := range []string{"code", "title", "term", "deadline"} {
 		f.String(key, "", key)
 	}
+	minimum := f.Int("min-team-size", 0, "Minimum students per team")
+	policy := f.String("team-policy", "", "student, approval or instructor")
+	size := f.Int("max-team-size", 0, "Maximum students per team")
+	lock := f.String("team-lock", "", "RFC3339 team lock date or none")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
-	fields := map[string]string{}
+	fields := map[string]any{}
 	f.Visit(func(v *flag.Flag) { fields[v.Name] = strings.TrimSpace(v.Value.String()) })
 	if f.NArg() != 0 || len(fields) == 0 {
 		return errors.New("expected course fields, see mcmctl help")
 	}
 	for _, key := range []string{"code", "title", "term", "deadline"} {
-		if v, ok := fields[key]; (method == "POST" || ok) && v == "" {
+		if v, ok := fields[key]; (method == "POST" || ok) && (!ok || v == "") {
 			return fmt.Errorf("--%s is required", key)
 		}
 	}
-	if raw, ok := fields["deadline"]; ok {
+	if _, ok := fields["team-policy"]; ok {
+		if *policy == "" {
+			return course.ErrPolicy
+		}
+		delete(fields, "team-policy")
+		fields["team_formation_policy"] = *policy
+	}
+	if _, ok := fields["min-team-size"]; ok {
+		if *minimum < 1 {
+			return course.ErrTeamSize
+		}
+		delete(fields, "min-team-size")
+		fields["min_team_size"] = *minimum
+	}
+	if _, ok := fields["max-team-size"]; ok {
+		if *size < 1 {
+			return course.ErrTeamSize
+		}
+		delete(fields, "max-team-size")
+		fields["max_team_size"] = *size
+	}
+	if _, ok := fields["team-lock"]; ok {
+		delete(fields, "team-lock")
+		if *lock == "none" && method == "PUT" {
+			fields["clear_team_lock"] = true
+		} else {
+			date, err := time.Parse(time.RFC3339, *lock)
+			if err != nil {
+				return errors.New("use RFC3339 for --team-lock, or none when updating")
+			}
+			fields["team_lock_date"] = date
+		}
+	}
+	if raw, ok := fields["deadline"].(string); ok {
 		if _, err := time.Parse(time.RFC3339, raw); err != nil {
 			return errors.New("use an RFC3339 deadline with time zone, e.g. 2030-10-10T12:00:00Z")
 		}
@@ -175,7 +217,7 @@ func (c *cli) print(value any) error {
 	}
 	w := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	courses := func(items []course.Course) {
-		fmt.Fprintln(w, "ID\tCODE\tTITLE\tTERM\tSTATUS\tADD/DROP (UTC)\tINSTRUCTORS")
+		fmt.Fprintln(w, "ID\tCODE\tTITLE\tTERM\tSTATUS\tADD/DROP (UTC)\tPOLICY\tTEAM SIZE\tTEAM LOCK (UTC)\tINSTRUCTORS")
 		for _, item := range items {
 			status := "inactive"
 			if item.Active {
@@ -185,10 +227,18 @@ func (c *cli) print(value any) error {
 			for _, i := range item.Instructors {
 				instructors = append(instructors, fmt.Sprintf("%d (%s)", i.ProfessorID, clean(i.Role)))
 			}
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\n", item.ID, clean(item.Code), clean(item.Title), clean(item.Term), status, item.AddDropDeadline.UTC().Format(time.RFC3339), strings.Join(instructors, ", "))
+			lock := "-"
+			if item.TeamLockDate != nil {
+				lock = item.TeamLockDate.UTC().Format(time.RFC3339)
+			}
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d-%d\t%s\t%s\n", item.ID, clean(item.Code), clean(item.Title), clean(item.Term), status, item.AddDropDeadline.UTC().Format(time.RFC3339), item.TeamPolicy, item.MinTeamSize, item.MaxTeamSize, lock, strings.Join(instructors, ", "))
 		}
 	}
 	switch v := value.(type) {
+	case *course.Team:
+		printTeams(w, []course.Team{*v})
+	case *[]course.Team:
+		printTeams(w, *v)
 	case *application.Dashboard:
 		fmt.Fprintf(w, "%s · roles %s\n", clean(v.Username), clean(strings.Join(v.Roles, ", ")))
 		if v.AcademicID != 0 {

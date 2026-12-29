@@ -243,14 +243,6 @@ func (s *Service) requireCourseManager(ctx context.Context, id int64) error {
 	return s.ensureInstructorAccess(ctx, c)
 }
 
-func (s *Service) requireTeamManager(ctx context.Context, id int64) error {
-	team, err := s.store.GetTeam(ctx, id)
-	if err != nil {
-		return err
-	}
-	return s.requireCourseManager(ctx, team.CourseID)
-}
-
 func isPrimaryInstructor(instructors []course.Instructor, professorID int64) bool {
 	for _, inst := range instructors {
 		if inst.ProfessorID == professorID && strings.EqualFold(strings.TrimSpace(inst.Role), "primary") {
@@ -348,48 +340,6 @@ func (s *Service) UnenrollStudentFromCourse(ctx context.Context, courseID int64,
 		return course.Course{}, err
 	}
 	return s.store.GetCourse(ctx, courseID)
-}
-
-func (s *Service) ListTeams(ctx context.Context, courseID int64) ([]course.Team, error) {
-	if err := s.requireCourseManager(ctx, courseID); err != nil {
-		return nil, err
-	}
-	return s.store.ListTeams(ctx, courseID)
-}
-
-func (s *Service) CreateTeam(ctx context.Context, input course.CreateTeamInput) (course.Team, error) {
-	if err := s.requireCourseManager(ctx, input.CourseID); err != nil {
-		return course.Team{}, err
-	}
-	return s.store.CreateTeam(ctx, input)
-}
-
-func (s *Service) UpdateTeam(ctx context.Context, teamID int64, input course.UpdateTeamInput) (course.Team, error) {
-	if err := s.requireTeamManager(ctx, teamID); err != nil {
-		return course.Team{}, err
-	}
-	return s.store.UpdateTeam(ctx, teamID, input)
-}
-
-func (s *Service) DeleteTeam(ctx context.Context, teamID int64) error {
-	if err := s.requireTeamManager(ctx, teamID); err != nil {
-		return err
-	}
-	return s.store.DeleteTeam(ctx, teamID)
-}
-
-func (s *Service) TeamAddMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error) {
-	if err := s.requireTeamManager(ctx, teamID); err != nil {
-		return course.Team{}, err
-	}
-	return s.store.AddTeamMember(ctx, teamID, studentID)
-}
-
-func (s *Service) TeamRemoveMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error) {
-	if err := s.requireTeamManager(ctx, teamID); err != nil {
-		return course.Team{}, err
-	}
-	return s.store.RemoveTeamMember(ctx, teamID, studentID)
 }
 
 func (s *Service) currentStudent(ctx context.Context) (int64, error) {

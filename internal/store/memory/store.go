@@ -3,8 +3,8 @@ package memory
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -26,7 +26,6 @@ type Store struct {
 	students          map[int64]course.Student
 	enrollments       map[int64]map[int64]struct{}
 	teams             map[int64]course.Team
-	teamMembers       map[int64]map[int64]struct{}
 	resources         *ResourceStore
 }
 
@@ -43,7 +42,6 @@ func New() *Store {
 		students:          make(map[int64]course.Student),
 		enrollments:       make(map[int64]map[int64]struct{}),
 		teams:             make(map[int64]course.Team),
-		teamMembers:       make(map[int64]map[int64]struct{}),
 		resources:         NewResourceStore(),
 	}
 }
@@ -95,6 +93,7 @@ func (s *Store) CreateCourse(ctx context.Context, input course.CreateCourseInput
 		Title:  input.Title,
 		Term:   input.Term,
 		Active: true, AddDropDeadline: input.AddDropDeadline,
+		MinTeamSize: input.Minimum(), TeamPolicy: input.Policy(), MaxTeamSize: input.TeamSize(), TeamLockDate: input.TeamLockDate,
 		Instructors: append([]course.Instructor(nil), input.Instructors...),
 		CreatedAt:   now,
 		UpdatedAt:   now,
@@ -127,6 +126,17 @@ func (s *Store) UpdateCourse(ctx context.Context, id int64, input course.UpdateC
 	if input.AddDropDeadline != nil {
 		c.AddDropDeadline = *input.AddDropDeadline
 	}
+	next, err := c.WithTeamSettings(input, s.teamsLocked(id))
+	if err != nil {
+		return course.Course{}, err
+	}
+	c = next
+	if input.TeamLockDate != nil || input.ClearTeamLock {
+		c.TeamLockDate = input.TeamLockDate
+	}
+	if c.TeamLockDate != nil && c.TeamLockDate.Before(c.AddDropDeadline) {
+		return course.Course{}, course.ErrTeamLockDate
+	}
 	if input.Title != nil {
 		c.Title = *input.Title
 	}
@@ -135,6 +145,18 @@ func (s *Store) UpdateCourse(ctx context.Context, id int64, input course.UpdateC
 	}
 	if input.Instructors != nil {
 		c.Instructors = append([]course.Instructor(nil), (*input.Instructors)...)
+	}
+	if s.courses[id].TeamPolicy != c.TeamPolicy || s.courses[id].MinTeamSize != c.MinTeamSize {
+		for tid, t := range s.teams {
+			if t.CourseID == id && (t.Status == course.Forming || t.Status == course.Pending) {
+				t.Status = course.Forming
+				t.Ready = nil
+				if c.TeamPolicy == course.InstructorPolicy {
+					t.Invitations = nil
+				}
+				s.teams[tid] = t
+			}
+		}
 	}
 	c.UpdatedAt = time.Now()
 	s.courses[id] = c
@@ -166,8 +188,16 @@ func (s *Store) DeleteCourse(ctx context.Context, id int64) error {
 	if _, ok := s.courses[id]; !ok {
 		return course.ErrNotFound
 	}
+	if err := s.checkTeamRelease(ctx, id, 0); err != nil {
+		return err
+	}
 	delete(s.courses, id)
 	delete(s.enrollments, id)
+	for tid, t := range s.teams {
+		if t.CourseID == id {
+			delete(s.teams, tid)
+		}
+	}
 	return nil
 }
 
@@ -306,141 +336,11 @@ func (s *Store) UnenrollStudent(ctx context.Context, courseID int64, studentID i
 	if _, exists := members[studentID]; !exists {
 		return course.ErrNotFound
 	}
-	delete(members, studentID)
-	return nil
-}
-
-func (s *Store) GetTeam(ctx context.Context, teamID int64) (course.Team, error) {
-	if err := ctx.Err(); err != nil {
-		return course.Team{}, err
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	team, ok := s.teams[teamID]
-	if !ok {
-		return course.Team{}, course.ErrNotFound
-	}
-	return team, nil
-}
-
-func (s *Store) ListTeams(ctx context.Context, courseID int64) ([]course.Team, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	teams := make([]course.Team, 0)
-	for _, t := range s.teams {
-		if t.CourseID == courseID {
-			teams = append(teams, t)
-		}
-	}
-	sort.Slice(teams, func(i, j int) bool { return teams[i].ID < teams[j].ID })
-	return teams, nil
-}
-
-func (s *Store) CreateTeam(ctx context.Context, input course.CreateTeamInput) (course.Team, error) {
-	if strings.TrimSpace(input.Name) == "" {
-		return course.Team{}, fmt.Errorf("team name cannot be empty")
-	}
-	if err := ctx.Err(); err != nil {
-		return course.Team{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.courses[input.CourseID]; !ok {
-		return course.Team{}, course.ErrNotFound
-	}
-	for _, t := range s.teams {
-		if t.CourseID == input.CourseID && strings.EqualFold(strings.TrimSpace(t.Name), strings.TrimSpace(input.Name)) {
-			return course.Team{}, fmt.Errorf("team name already exists")
-		}
-	}
-	id := s.nextTeamID
-	s.nextTeamID++
-	team := course.Team{ID: id, CourseID: input.CourseID, Name: input.Name, Status: input.Status}
-	s.teams[id] = team
-	return team, nil
-}
-
-func (s *Store) UpdateTeam(ctx context.Context, teamID int64, input course.UpdateTeamInput) (course.Team, error) {
-	if err := ctx.Err(); err != nil {
-		return course.Team{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	team, ok := s.teams[teamID]
-	if !ok {
-		return course.Team{}, course.ErrNotFound
-	}
-	if input.Name != nil {
-		team.Name = *input.Name
-	}
-	if input.Status != nil {
-		team.Status = *input.Status
-	}
-	s.teams[teamID] = team
-	return team, nil
-}
-
-func (s *Store) DeleteTeam(ctx context.Context, teamID int64) error {
-	if err := ctx.Err(); err != nil {
+	if err := s.dropTeamLocked(courseID, studentID, false); err != nil {
 		return err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.teams[teamID]; !ok {
-		return course.ErrNotFound
-	}
-	delete(s.teams, teamID)
-	delete(s.teamMembers, teamID)
-	return nil
-}
-
-func (s *Store) AddTeamMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error) {
-	if err := ctx.Err(); err != nil {
-		return course.Team{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	team, ok := s.teams[teamID]
-	if !ok {
-		return course.Team{}, course.ErrNotFound
-	}
-	if _, ok := s.students[studentID]; !ok {
-		return course.Team{}, course.ErrNotFound
-	}
-	members := s.teamMembers[teamID]
-	if members == nil {
-		members = make(map[int64]struct{})
-		s.teamMembers[teamID] = members
-	}
-	if _, exists := members[studentID]; exists {
-		return course.Team{}, fmt.Errorf("student already in team")
-	}
-	members[studentID] = struct{}{}
-	return team, nil
-}
-
-func (s *Store) RemoveTeamMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error) {
-	if err := ctx.Err(); err != nil {
-		return course.Team{}, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	team, ok := s.teams[teamID]
-	if !ok {
-		return course.Team{}, course.ErrNotFound
-	}
-	members := s.teamMembers[teamID]
-	if members == nil {
-		return course.Team{}, course.ErrNotFound
-	}
-	if _, exists := members[studentID]; !exists {
-		return course.Team{}, course.ErrNotFound
-	}
 	delete(members, studentID)
-	return team, nil
+	return nil
 }
 
 // Resource store delegation
@@ -577,8 +477,8 @@ func (s *Store) StudentTeamIDs(ctx context.Context, courseID, studentID int64) (
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var ids []int64
-	for id, members := range s.teamMembers {
-		if _, ok := members[studentID]; ok && s.teams[id].CourseID == courseID {
+	for id, t := range s.teams {
+		if t.CourseID == courseID && t.Status != course.Disbanded && slices.Contains(t.Members, studentID) {
 			ids = append(ids, id)
 		}
 	}
@@ -644,6 +544,9 @@ func (s *Store) SetSelfEnrollment(ctx context.Context, courseID, studentID int64
 		return course.ErrEnrollmentClosed
 	}
 	if !enrolled {
+		if err := s.dropTeamLocked(courseID, studentID, true); err != nil {
+			return err
+		}
 		delete(s.enrollments[courseID], studentID)
 		return nil
 	}

@@ -9,6 +9,9 @@ import (
 
 // Service exposes the application use cases to the transport layer.
 type Service interface {
+	CourseDirectory(ctx context.Context, courseID int64) (course.Directory, error)
+	TeamPage(ctx context.Context, courseID int64) ([]course.Team, course.Usernames, []course.RosterEntry, error)
+	ChangeTeamByUsername(ctx context.Context, courseID int64, change course.TeamChange, username string) (course.Team, error)
 	LookupUser(ctx context.Context, username string) (DirectoryUser, error)
 	SetUserRole(ctx context.Context, id, role string, grant bool) error
 
@@ -44,6 +47,7 @@ type Service interface {
 	UnenrollStudentFromCourse(ctx context.Context, courseID int64, studentID int64) (course.Course, error)
 
 	// Teams
+	ChangeTeam(ctx context.Context, courseID int64, change course.TeamChange) (course.Team, error)
 	ListTeams(ctx context.Context, courseID int64) ([]course.Team, error)
 	CreateTeam(ctx context.Context, input course.CreateTeamInput) (course.Team, error)
 	UpdateTeam(ctx context.Context, teamID int64, input course.UpdateTeamInput) (course.Team, error)
@@ -62,12 +66,12 @@ type Service interface {
 	// Resource allocation and release. The AllocateResource() call allocates a resource
 	// from the given ResourceSet, with the given spec. The owner of the resource is extracted
 	// from the caller, which must be a student. If the resource set allocates team resources,
-	// the resource is allocated for the team the student belongs to.
+	// the student must be enrolled and a member of a finalized team.
 	AllocateResource(ctx context.Context,
 		resourceSetID int64,
 		spec map[string]interface{}) (resource.Resource, error)
 
-	// This call allocates a resource for a specific owner (course, student or team).
+	// This call allocates a resource for a specific owner (course or student).
 	// The ownerID field is interpreted based on the ResourceSet's OwnerType.
 	// This is useful for instructors or admins who want to allocate resources on behalf of others.
 	AllocateResourceForOwner(ctx context.Context,

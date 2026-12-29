@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,7 +32,7 @@ func New(db *sql.DB) *Store {
 
 var _ store.Store = (*Store)(nil)
 
-const courseColumns = `id, code, title, term, active, created_at, updated_at, add_drop_deadline`
+const courseColumns = `id, code, title, term, active, created_at, updated_at, add_drop_deadline, max_team_size, team_lock_date,min_team_size,team_formation_policy`
 
 func (s *Store) ListCourses(ctx context.Context) ([]course.Course, error) {
 	return s.queryCourses(ctx, "ORDER BY id")
@@ -101,8 +102,8 @@ func (s *Store) CreateCourse(ctx context.Context, input course.CreateCourseInput
 	defer func() { _ = tx.Rollback() }()
 
 	var createdID int64
-	err = tx.QueryRowContext(ctx, `INSERT INTO courses (code,title,term,add_drop_deadline)
- VALUES ($1,$2,$3,$4) RETURNING id`, input.Code, input.Title, input.Term, input.AddDropDeadline).Scan(&createdID)
+	err = tx.QueryRowContext(ctx, `INSERT INTO courses (code,title,term,add_drop_deadline,max_team_size,team_lock_date,min_team_size,team_formation_policy)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, input.Code, input.Title, input.Term, input.AddDropDeadline, input.TeamSize(), input.TeamLockDate, input.Minimum(), input.Policy()).Scan(&createdID)
 	if err != nil {
 		return course.Course{}, mapPgError(err)
 	}
@@ -157,6 +158,41 @@ func (s *Store) UpdateCourse(ctx context.Context, id int64, input course.UpdateC
 	if input.AddDropDeadline != nil {
 		assignments = append(assignments, fmt.Sprintf("add_drop_deadline = $%d", idx))
 		args = append(args, input.AddDropDeadline)
+		idx++
+	}
+	if input.MaxTeamSize != nil || input.MinTeamSize != nil || input.TeamPolicy != "" {
+		current, err := lockedCourse(ctx, tx, id)
+		if err != nil {
+			return course.Course{}, err
+		}
+		teams, err := readTeams(ctx, tx, id)
+		if err != nil {
+			return course.Course{}, err
+		}
+		next, err := current.WithTeamSettings(input, teams)
+		if err != nil {
+			return course.Course{}, err
+		}
+		if next.TeamPolicy != current.TeamPolicy || next.MinTeamSize != current.MinTeamSize {
+			if _, err = tx.ExecContext(ctx, `UPDATE teams SET status='forming' WHERE course_id=$1 AND status='pending'`, id); err != nil {
+				return course.Course{}, err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE team_memberships m SET ready_at=NULL FROM teams t WHERE t.id=m.team_id AND t.course_id=$1 AND t.status='forming'`, id); err != nil {
+				return course.Course{}, err
+			}
+			if next.TeamPolicy == course.InstructorPolicy {
+				if _, err = tx.ExecContext(ctx, `UPDATE team_change_requests r SET status='cancelled',reviewed_at=now() FROM teams t WHERE t.id=r.team_id AND t.course_id=$1 AND r.request_type='invite' AND r.status='pending'`, id); err != nil {
+					return course.Course{}, err
+				}
+			}
+		}
+		assignments = append(assignments, fmt.Sprintf("min_team_size=$%d,max_team_size=$%d,team_formation_policy=$%d", idx, idx+1, idx+2))
+		args = append(args, next.MinTeamSize, next.MaxTeamSize, next.TeamPolicy)
+		idx += 3
+	}
+	if input.TeamLockDate != nil || input.ClearTeamLock {
+		assignments = append(assignments, fmt.Sprintf("team_lock_date = $%d", idx))
+		args = append(args, input.TeamLockDate)
 		idx++
 	}
 	rowConfirmed := false
@@ -216,18 +252,21 @@ func (s *Store) UpdateCourseActive(ctx context.Context, id int64, active bool) (
 }
 
 func (s *Store) DeleteCourse(ctx context.Context, id int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM courses WHERE id = $1`, id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
+	defer tx.Rollback()
+	if _, err = lockedCourse(ctx, tx, id); err != nil {
 		return err
 	}
-	if n == 0 {
-		return course.ErrNotFound
+	if err = checkTeamRelease(ctx, tx, id, 0); err != nil {
+		return err
 	}
-	return nil
+	if _, err = tx.ExecContext(ctx, "DELETE FROM courses WHERE id=$1", id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) FindProfessorIDBySubject(ctx context.Context, subject string) (int64, error) {
@@ -303,122 +342,7 @@ func (s *Store) EnrollStudent(ctx context.Context, courseID int64, studentID int
 }
 
 func (s *Store) UnenrollStudent(ctx context.Context, courseID int64, studentID int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM course_enrollments WHERE course_id = $1 AND student_id = $2`, courseID, studentID)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return course.ErrNotFound
-	}
-	return nil
-}
-
-func (s *Store) ListTeams(ctx context.Context, courseID int64) ([]course.Team, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, course_id, name, status, created_at FROM teams WHERE course_id = $1 ORDER BY id`, courseID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var teams []course.Team
-	for rows.Next() {
-		var t course.Team
-		if err := rows.Scan(&t.ID, &t.CourseID, &t.Name, &t.Status, &t.CreatedAt); err != nil {
-			return nil, err
-		}
-		teams = append(teams, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return teams, nil
-}
-
-func (s *Store) CreateTeam(ctx context.Context, input course.CreateTeamInput) (course.Team, error) {
-	if strings.TrimSpace(input.Name) == "" {
-		return course.Team{}, fmt.Errorf("team name cannot be empty")
-	}
-	var t course.Team
-	err := s.db.QueryRowContext(ctx, `INSERT INTO teams (course_id, name, status) VALUES ($1, $2, COALESCE(NULLIF($3, ''), 'pending')) RETURNING id, course_id, name, status, created_at`, input.CourseID, input.Name, input.Status).
-		Scan(&t.ID, &t.CourseID, &t.Name, &t.Status, &t.CreatedAt)
-	if err != nil {
-		return course.Team{}, mapPgError(err)
-	}
-	return t, nil
-}
-
-func (s *Store) UpdateTeam(ctx context.Context, teamID int64, input course.UpdateTeamInput) (course.Team, error) {
-	assignments := make([]string, 0, 2)
-	args := make([]any, 0, 2)
-	idx := 1
-	if input.Name != nil {
-		assignments = append(assignments, fmt.Sprintf("name = $%d", idx))
-		args = append(args, *input.Name)
-		idx++
-	}
-	if input.Status != nil {
-		assignments = append(assignments, fmt.Sprintf("status = $%d", idx))
-		args = append(args, *input.Status)
-		idx++
-	}
-	if len(assignments) == 0 {
-		// nothing to change, just fetch existing
-		return s.GetTeam(ctx, teamID)
-	}
-	args = append(args, teamID)
-	query := fmt.Sprintf("UPDATE teams SET %s WHERE id = $%d", strings.Join(assignments, ", "), idx)
-	res, err := s.db.ExecContext(ctx, query, args...)
-	if err != nil {
-		return course.Team{}, mapPgError(err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return course.Team{}, err
-	}
-	if n == 0 {
-		return course.Team{}, course.ErrNotFound
-	}
-	return s.GetTeam(ctx, teamID)
-}
-
-func (s *Store) DeleteTeam(ctx context.Context, teamID int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM teams WHERE id = $1`, teamID)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return course.ErrNotFound
-	}
-	return nil
-}
-
-func (s *Store) AddTeamMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error) {
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO team_memberships (team_id, student_id) VALUES ($1, $2)`, teamID, studentID); err != nil {
-		return course.Team{}, mapPgError(err)
-	}
-	return s.GetTeam(ctx, teamID)
-}
-
-func (s *Store) RemoveTeamMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM team_memberships WHERE team_id = $1 AND student_id = $2`, teamID, studentID)
-	if err != nil {
-		return course.Team{}, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return course.Team{}, err
-	}
-	if n == 0 {
-		return course.Team{}, course.ErrNotFound
-	}
-	return s.GetTeam(ctx, teamID)
+	return s.setEnrollment(ctx, courseID, studentID, false, false)
 }
 
 // Resource store delegation
@@ -531,7 +455,7 @@ func insertInstructors(ctx context.Context, tx *sql.Tx, courseID int64, instruct
 
 func scanCourse(scanner interface{ Scan(dest ...any) error }) (course.Course, error) {
 	var c course.Course
-	if err := scanner.Scan(&c.ID, &c.Code, &c.Title, &c.Term, &c.Active, &c.CreatedAt, &c.UpdatedAt, &c.AddDropDeadline); err != nil {
+	if err := scanner.Scan(&c.ID, &c.Code, &c.Title, &c.Term, &c.Active, &c.CreatedAt, &c.UpdatedAt, &c.AddDropDeadline, &c.MaxTeamSize, &c.TeamLockDate, &c.MinTeamSize, &c.TeamPolicy); err != nil {
 		return course.Course{}, err
 	}
 	return c, nil
@@ -611,7 +535,7 @@ func (s *Store) FindStudentIDBySubject(ctx context.Context, subject string) (int
 }
 
 func (s *Store) StudentTeamIDs(ctx context.Context, courseID, studentID int64) ([]int64, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.id FROM teams t JOIN team_memberships m ON m.team_id=t.id WHERE t.course_id=$1 AND m.student_id=$2`, courseID, studentID)
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id FROM teams t JOIN team_memberships m ON m.team_id=t.id WHERE t.course_id=$1 AND t.status<>'disbanded' AND m.student_id=$2`, courseID, studentID)
 	if err != nil {
 		return nil, err
 	}
@@ -664,6 +588,10 @@ func (s *Store) CourseRoster(ctx context.Context, courseID int64) ([]course.Rost
 // Hold the course lock across the window check and membership change so that
 // concurrent course edits cannot close enrollment between the two operations.
 func (s *Store) SetSelfEnrollment(ctx context.Context, courseID, studentID int64, enrolled bool) error {
+	return s.setEnrollment(ctx, courseID, studentID, enrolled, true)
+}
+
+func (s *Store) setEnrollment(ctx context.Context, courseID, studentID int64, enrolled, self bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -676,15 +604,49 @@ func (s *Store) SetSelfEnrollment(ctx context.Context, courseID, studentID int64
 	if err != nil {
 		return err
 	}
-	if !c.EnrollmentOpen(time.Now()) {
+	if self && !c.EnrollmentOpen(time.Now()) {
 		return course.ErrEnrollmentClosed
 	}
 	query := `DELETE FROM course_enrollments WHERE course_id=$1 AND student_id=$2`
 	if enrolled {
 		query = `INSERT INTO course_enrollments(course_id,student_id) VALUES($1,$2) ON CONFLICT (course_id,student_id) DO NOTHING`
 	}
-	if _, err := tx.ExecContext(ctx, query, courseID, studentID); err != nil {
+	res, err := tx.ExecContext(ctx, query, courseID, studentID)
+	if err != nil {
 		return mapPgError(err)
+	}
+	if !enrolled {
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if !self && n == 0 {
+			return course.ErrNotFound
+		}
+		teams, err := readTeams(ctx, tx, courseID)
+		if err != nil {
+			return err
+		}
+		for _, team := range teams {
+			if team.Status == course.Disbanded || !slices.Contains(team.Members, studentID) {
+				continue
+			}
+			if err := team.CanWithdraw(c, self); err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE team_memberships SET ready_at=NULL WHERE team_id=$1", team.ID); err != nil {
+				return err
+			}
+			if team.Status == course.Pending {
+				if _, err = tx.ExecContext(ctx, "UPDATE teams SET status='forming' WHERE id=$1", team.ID); err != nil {
+					return err
+				}
+			}
+			if _, err = tx.ExecContext(ctx, "DELETE FROM team_memberships WHERE team_id=$1 AND student_id=$2", team.ID, studentID); err != nil {
+				return err
+			}
+		}
+		if err = cancelInvites(ctx, tx, courseID, studentID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

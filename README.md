@@ -70,6 +70,78 @@ the roster.
 | GET | `/api/courses/{id}/students` | View the roster as a course manager |
 | PUT or DELETE | `/api/courses/{id}/students/{studentID}` | Add or remove a student as a course manager |
 
+## Teams
+
+Open **Teams** on a course card in the dashboard. Each student can belong to
+one current team per course. A course defaults to 1–4 members per team and
+the `student` formation policy. Choose the policy, size range and optional
+formation deadline in the course editor or [CLI](cmd/mcmctl/README.md#teams).
+
+| Policy | How teams form |
+| --- | --- |
+| `student` | Students create and join teams by invitation. The last ready vote finalizes the team. |
+| `approval` | Unanimous readiness submits the team for instructor approval. |
+| `instructor` | Only course managers assemble and finalize teams. |
+
+In the web UI, course managers can type a username to find students and
+instructors who have signed in to MCM. Team additions and replacements
+suggest unassigned students from the course.
+
+Creating a team as a student joins it automatically. Invite classmates by
+their exact username in the web UI. The roster stays private. The CLI and
+API still use the student ID shown on their dashboard. Invitations appear on the
+Teams page and in the CLI. They do not reserve places or send email.
+Members can mark themselves ready once the team is within the size range.
+Membership changes clear readiness. Pending teams are frozen for review.
+Rejection returns the team to forming and clears readiness.
+
+The deadline closes student changes. It never finalizes or disbands a team.
+Primary instructors and admins can review pending teams, assign unassigned
+students, finalize eligible teams directly or disband incomplete ones.
+Changing the course policy or minimum size resets unfinished teams to
+forming and clears their readiness.
+
+Finalized teams cannot reopen. Managers can edit their membership within
+the size range, including replacing a member in one step. Students cannot
+withdraw unilaterally from a course while in a pending, finalized or
+instructor-managed team. A permitted withdrawal clears active membership.
+
+Finalization creates no resources. Members explicitly acquire resources
+from configured team sets. The current implementation records allocations
+in MCM. Infrastructure drivers and external permission updates are future
+work. Managers must release all team resources before disbandment or
+course deletion. Disbandment retains history and frees the students and
+name for a new team with a new ID and its own allocations.
+
+### Team API
+
+Use `GET /api/courses/{id}/teams` to list visible teams. Students see their
+own team and invitations. Only members and course managers see member lists.
+Send a JSON object to `POST /api/courses/{id}/teams` to change a team.
+The response is the affected team. List unassigned students as a manager
+with `GET /api/courses/{id}/students?unassigned=true`.
+
+| Action | Additional fields | Who |
+| --- | --- | --- |
+| `create` | `name` | Enrolled student or manager |
+| `invite` | `team_id`, `student_id` | Team member |
+| `cancel` | `team_id`, `student_id` | Team member or manager |
+| `accept`, `decline` | `team_id` | Invited student |
+| `leave` | `team_id` | Team member |
+| `add`, `remove` | `team_id`, `student_id` | Manager |
+| `rename` | `team_id`, `name` | Manager |
+| `ready`, `unready` | `team_id` | Member of a forming team |
+| `approve`, `reject` | `team_id` | Manager reviewing a pending team |
+| `finalize`, `disband` | `team_id` | Manager |
+| `replace` | `team_id`, `student_id`, `replacement_id` | Manager |
+| `acquire` | `team_id`, `set_id` | Finalized team member |
+| `release` | `team_id`, `resource_id` | Manager |
+
+For example, `{"action":"invite","team_id":3,"student_id":17}` invites student
+17 to team 3. Use `team_formation_policy`, `min_team_size`, `max_team_size` and `team_lock_date` (RFC 3339) on course
+creation or update. To remove an existing lock send `{"clear_team_lock":true}`
+to the course update endpoint. The lock cannot precede the add/drop deadline.
+
 ## Checks
 
 ```sh
@@ -85,7 +157,7 @@ historical schema fixture from commit `d5c9da7`.
 ## Database migrations
 
 Outside development mode, MCM requires `DATABASE_URL` and a clean schema at
-**version 3**. The application checks this on startup. Run migrations
+**version 4**. The application checks this on startup. Run migrations
 separately using the [Kubernetes job](deploy/kustomize/README.md) or an
 installed golang-migrate CLI against the intended database.
 
@@ -107,6 +179,13 @@ deadline and team lock to the creation time. The migration clears that
 placeholder team lock and allows courses without a scheduled team lock.
 Set a future deadline to reopen an existing course. If a team lock is set,
 the deadline cannot be later than that lock.
+
+Migration 0004 adds team policies, size ranges, readiness and lifecycle
+timestamps. Review courses with zero maximum size before upgrading. Choose
+a positive maximum for each. Legacy pending and active teams become forming,
+except teams with allocations, which become finalized. Historical transition
+times remain unknown. Rolling back loses readiness and policy information
+and requires unique team names across all states, including disbanded teams.
 
 Old resources have no recorded owner. Their `owner_id` remains NULL (zero in
 Go) until ownership can be established. The down migration refuses to discard

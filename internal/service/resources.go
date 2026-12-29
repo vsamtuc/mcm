@@ -32,7 +32,7 @@ func (s *Service) AllocateResource(ctx context.Context, resourceSetID int64, spe
 		if err := s.requireEnrollment(ctx, set.CourseID, id); err != nil {
 			return resource.Resource{}, err
 		}
-		id = teams[0]
+		return s.acquireTeam(ctx, set.CourseID, teams[0], id, set.ID, spec)
 	} else if set.OwnerType != resource.OwnerTypeStudent {
 		return resource.Resource{}, course.ErrForbidden
 	}
@@ -57,13 +57,8 @@ func (s *Service) createOwnedResource(ctx context.Context, set resource.Resource
 			return resource.Resource{}, course.ErrForbidden
 		}
 	case resource.OwnerTypeTeam:
-		team, err := s.store.GetTeam(ctx, ownerID)
-		if err != nil {
-			return resource.Resource{}, err
-		}
-		if team.CourseID != set.CourseID {
-			return resource.Resource{}, course.ErrForbidden
-		}
+		// Only a team member may explicitly request an allocation.
+		return resource.Resource{}, course.ErrForbidden
 	case resource.OwnerTypeStudent:
 		if err := s.requireEnrollment(ctx, set.CourseID, ownerID); err != nil {
 			return resource.Resource{}, err

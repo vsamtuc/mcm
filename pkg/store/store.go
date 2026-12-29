@@ -37,11 +37,8 @@ type Store interface {
 	StudentTeamIDs(ctx context.Context, courseID, studentID int64) ([]int64, error)
 	GetTeam(ctx context.Context, teamID int64) (course.Team, error)
 	ListTeams(ctx context.Context, courseID int64) ([]course.Team, error)
-	CreateTeam(ctx context.Context, input course.CreateTeamInput) (course.Team, error)
-	UpdateTeam(ctx context.Context, teamID int64, input course.UpdateTeamInput) (course.Team, error)
-	DeleteTeam(ctx context.Context, teamID int64) error
-	AddTeamMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error)
-	RemoveTeamMember(ctx context.Context, teamID int64, studentID int64) (course.Team, error)
+	ApplyTeamChange(ctx context.Context, courseID, actor int64, change course.TeamChange) (course.Team, error)
 
+	AcquireTeamResource(ctx context.Context, cid, sid int64, r resource.Resource) (resource.Resource, error)
 	resource.Store
 }

@@ -3,6 +3,7 @@ package http
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +14,29 @@ import (
 )
 
 const deadlineLayout = "2006-01-02T15:04"
+
+func teamFields(r *http.Request) (course.UpdateCourseInput, error) {
+	fields := course.UpdateCourseInput{TeamPolicy: r.PostFormValue("team_formation_policy")}
+	for key, target := range map[string]**int{"min_team_size": &fields.MinTeamSize, "max_team_size": &fields.MaxTeamSize} {
+		if raw := r.PostFormValue(key); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 {
+				return fields, course.ErrTeamSize
+			}
+			*target = &n
+		}
+	}
+	if raw := r.PostFormValue("team_lock_date"); raw != "" {
+		date, err := time.Parse(deadlineLayout, raw)
+		if err != nil {
+			return fields, fmt.Errorf("invalid team lock date")
+		}
+		fields.TeamLockDate = &date
+	} else {
+		fields.ClearTeamLock = r.PostForm.Has("team_lock_date")
+	}
+	return fields, nil
+}
 
 func formDeadline(r *http.Request) (time.Time, error) {
 	deadline, err := time.Parse(deadlineLayout, r.PostFormValue("add_drop_deadline"))
@@ -113,17 +137,40 @@ func (h *coursePageHandler) roster(w http.ResponseWriter, r *http.Request, id in
 			handleCourseError(w, err)
 			return
 		}
+		if r.URL.Query().Get("unassigned") == "true" {
+			teams, err := h.service.ListTeams(r.Context(), id)
+			if err != nil {
+				handleCourseError(w, err)
+				return
+			}
+			entries = unassigned(entries, teams)
+		}
 		writeJSON(w, http.StatusOK, entries)
 		return
 	}
-	raw := r.PathValue("student")
-	if r.Method == http.MethodPost {
-		raw = r.PostFormValue("student_id")
-	}
-	student, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || student <= 0 {
-		writeError(w, http.StatusBadRequest, "invalid student id")
-		return
+	var student int64
+	var err error
+	if r.Method == http.MethodPost && strings.HasSuffix(r.Pattern, "/add") {
+		d, e := h.service.CourseDirectory(r.Context(), id)
+		if e != nil {
+			handleCourseError(w, e)
+			return
+		}
+		student = d.Students.Resolve(r.PostFormValue("username"))
+		if student == 0 {
+			h.renderDetail(w, r, id, "Enter a unique student username. The student must sign in to MCM first.")
+			return
+		}
+	} else {
+		raw := r.PathValue("student")
+		if r.Method == http.MethodPost {
+			raw = r.PostFormValue("student_id")
+		}
+		student, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || student <= 0 {
+			writeError(w, http.StatusBadRequest, "invalid student id")
+			return
+		}
 	}
 	if r.Method == http.MethodPut || strings.HasSuffix(r.Pattern, "/add") {
 		_, err = h.service.EnrollStudentInCourse(r.Context(), id, student)
@@ -183,11 +230,18 @@ func enrollmentPage(r *http.Request, svc application.Service) (enrollmentData, e
 
 type detailData struct {
 	indexPageData
-	Course course.Course
-	Roster []course.RosterEntry
+	Course                           course.Course
+	Roster                           []course.RosterEntry
+	Professors                       course.Usernames
+	StudentOptions, ProfessorOptions []string
+	Error                            string
 }
 
 func (h *coursePageHandler) detail(w http.ResponseWriter, r *http.Request, id int64) {
+	h.renderDetail(w, r, id, "")
+}
+
+func (h *coursePageHandler) renderDetail(w http.ResponseWriter, r *http.Request, id int64, message string) {
 	u, ok := auth.UserFrom(r.Context())
 	if !ok {
 		http.Redirect(w, r, LoginPath, http.StatusFound)
@@ -207,7 +261,26 @@ func (h *coursePageHandler) detail(w http.ResponseWriter, r *http.Request, id in
 	applyUserToIndex(&data, u)
 	data.Title = c.Code + " · " + c.Title
 	data.ContentTemplate = "detail_content"
-	renderTemplate(w, "layout", detailData{indexPageData: data, Course: c, Roster: roster})
+	d, err := h.service.CourseDirectory(r.Context(), id)
+	if err != nil {
+		handleCourseError(w, err)
+		return
+	}
+	page := detailData{indexPageData: data, Course: c, Roster: roster, Professors: d.Professors, Error: message}
+	for _, st := range roster {
+		delete(d.Students, st.StudentID)
+	}
+	for _, name := range d.Students {
+		page.StudentOptions = append(page.StudentOptions, name)
+	}
+	for pid, name := range d.Professors {
+		if !slices.ContainsFunc(c.Instructors, func(i course.Instructor) bool { return i.ProfessorID == pid }) {
+			page.ProfessorOptions = append(page.ProfessorOptions, name)
+		}
+	}
+	slices.Sort(page.StudentOptions)
+	slices.Sort(page.ProfessorOptions)
+	renderTemplate(w, "layout", page)
 }
 
 func (h *coursePageHandler) edit(w http.ResponseWriter, r *http.Request, id int64) {
@@ -222,7 +295,14 @@ func (h *coursePageHandler) edit(w http.ResponseWriter, r *http.Request, id int6
 		return
 	}
 	code, title, term := strings.TrimSpace(r.PostFormValue("code")), strings.TrimSpace(r.PostFormValue("title")), strings.TrimSpace(r.PostFormValue("term"))
-	_, err = h.service.UpdateCourse(r.Context(), id, course.UpdateCourseInput{Code: &code, Title: &title, Term: &term, Active: &active, AddDropDeadline: &deadline})
+	input, err := teamFields(r)
+	if err != nil {
+		handleCourseError(w, err)
+		return
+	}
+	input.Code, input.Title, input.Term = &code, &title, &term
+	input.Active, input.AddDropDeadline = &active, &deadline
+	_, err = h.service.UpdateCourse(r.Context(), id, input)
 	if err != nil {
 		handleCourseError(w, err)
 		return

@@ -32,14 +32,30 @@ const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
   course available                             Open courses you can join (students only)
   course create --code CODE --title TITLE --term TERM --deadline RFC3339
   course update ID [--code CODE] [--title TITLE] [--term TERM] [--deadline RFC3339]
+  Course create/update also accept --team-policy student|approval|instructor,
+  --min-team-size N, --max-team-size N and --team-lock RFC3339 (none to clear on update)
   course activate ID | course deactivate ID
   course delete ID --yes
   instructor add COURSE PROFESSOR [primary|assistant]
   instructor remove COURSE PROFESSOR
 
   enroll COURSE | withdraw COURSE
-  roster list COURSE
+  roster list COURSE [--unassigned]
   roster add COURSE STUDENT | roster remove COURSE STUDENT
+
+  team list COURSE [--status forming|pending|finalized|disbanded]
+  team get COURSE TEAM
+  team create COURSE NAME
+  team invite|cancel COURSE TEAM STUDENT
+  team accept|decline|leave COURSE TEAM
+  team add|remove COURSE TEAM STUDENT
+  team rename COURSE TEAM NAME
+  team ready|unready COURSE TEAM
+  team approve|reject|finalize COURSE TEAM
+  team replace COURSE TEAM OLD_STUDENT NEW_STUDENT
+  team disband COURSE TEAM --yes
+  team acquire COURSE TEAM SET
+  team release COURSE TEAM RESOURCE --yes
 
   user get USERNAME
   user grant UUID student|professor|admin

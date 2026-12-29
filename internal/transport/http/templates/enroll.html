@@ -7,6 +7,7 @@
   {{range .Courses}}
     <form method="post" action="/enroll/{{.ID}}/withdraw" class="flex flex-wrap justify-between items-center gap-4 rounded-box bg-base-100 p-5 shadow-sm">
       {{template "summary" .}}
+      <a class="btn" href="/courses/{{.ID}}/teams">Teams</a>
       {{if .EnrollmentOpen $.Now}}<button class="btn btn-outline">Withdraw</button>
       {{else}}<span class="badge">{{if .Active}}Add/drop closed{{else}}Inactive{{end}}</span>{{end}}
     </form>
