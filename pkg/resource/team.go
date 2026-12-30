@@ -7,15 +7,16 @@ import (
 )
 
 var (
-	ErrCourseInactive = errors.New("cannot acquire resources while the course is inactive")
-	ErrExpired        = errors.New("resource set grant period has ended")
-	ErrSetDeleting    = errors.New("resource set is being removed")
-	ErrSetChanged     = errors.New("the number of resources changed. Review the set and confirm removal again")
-	ErrLimit          = errors.New("owner has reached the resource limit for this set")
-	ErrUnavailable    = errors.New("resource driver unavailable")
-	ErrConfiguration  = errors.New("invalid resource set configuration")
-	ErrProvision      = errors.New("provisioning incomplete, ask a course manager to release the allocation before trying again")
-	ErrRelease        = errors.New("cleanup incomplete, retry release")
+	ErrCourseInactive     = errors.New("cannot acquire resources while the course is inactive")
+	ErrSecretsUnavailable = errors.New("encrypted secret storage unavailable")
+	ErrExpired            = errors.New("resource set grant period has ended")
+	ErrSetDeleting        = errors.New("resource set is being removed")
+	ErrSetChanged         = errors.New("the number of resources changed. Review the set and confirm removal again")
+	ErrLimit              = errors.New("owner has reached the resource limit for this set")
+	ErrUnavailable        = errors.New("resource driver unavailable")
+	ErrConfiguration      = errors.New("invalid resource set configuration")
+	ErrProvision          = errors.New("provisioning incomplete, ask a course manager to release the allocation before trying again")
+	ErrRelease            = errors.New("cleanup incomplete, retry release")
 )
 
 // OwnerLimit reads the shared owner policy under the course lock. Existing
@@ -53,6 +54,7 @@ type TeamSet struct {
 
 // Grant is the public allocation view. Driver spec and status stay private.
 type Grant struct {
+	HasSecrets    bool              `json:"has_secrets,omitempty"`
 	CreatedAt     time.Time         `json:"created_at"`
 	Releasing     bool              `json:"releasing,omitempty"`
 	ID            int64             `json:"id"`

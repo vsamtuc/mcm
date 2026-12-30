@@ -340,10 +340,10 @@ func (s *ResourceStore) CreateResource(ctx context.Context, r resource.Resource)
 func (s *ResourceStore) GetResource(ctx context.Context, id int64) (resource.Resource, error) {
 	var r resource.Resource
 	err := s.db.QueryRowContext(ctx, `
-        SELECT id, resource_set_id, resource_class_id, COALESCE(owner_id, 0), COALESCE(team_id,0),spec, status, desired_state,phase,generation,next_attempt, created_at, last_updated,`+grantBindings+`, EXISTS(SELECT FROM grant_dependencies WHERE prerequisite_id=resources.id)
+        SELECT id, resource_set_id, resource_class_id, COALESCE(owner_id, 0), COALESCE(team_id,0),spec, status, COALESCE(secrets_ciphertext,''),desired_state,phase,generation,next_attempt, created_at, last_updated,`+grantBindings+`, EXISTS(SELECT FROM grant_dependencies WHERE prerequisite_id=resources.id)
         FROM resources
         WHERE id = $1`, id,
-	).Scan(&r.ID, &r.ResourceSetID, &r.ResourceClassID, &r.OwnerID, &r.TeamID, &r.Spec, &r.Status, &r.DesiredState, &r.Phase, &r.Generation, &r.NextAttempt, &r.CreatedAt, &r.LastUpdated, bindings{&r.Dependencies}, &r.HasDependents)
+	).Scan(&r.ID, &r.ResourceSetID, &r.ResourceClassID, &r.OwnerID, &r.TeamID, &r.Spec, &r.Status, &r.SecretsCiphertext, &r.DesiredState, &r.Phase, &r.Generation, &r.NextAttempt, &r.CreatedAt, &r.LastUpdated, bindings{&r.Dependencies}, &r.HasDependents)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.Resource{}, resource.ErrNotFound
 	}
@@ -352,7 +352,7 @@ func (s *ResourceStore) GetResource(ctx context.Context, id int64) (resource.Res
 
 func (s *ResourceStore) ListResourcesBySet(ctx context.Context, resourceSetID int64) ([]resource.Resource, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, resource_set_id, resource_class_id, COALESCE(owner_id, 0), COALESCE(team_id,0),spec, status, desired_state,phase,generation,next_attempt, created_at, last_updated,`+grantBindings+`, EXISTS(SELECT FROM grant_dependencies WHERE prerequisite_id=resources.id)
+        SELECT id, resource_set_id, resource_class_id, COALESCE(owner_id, 0), COALESCE(team_id,0),spec, status, COALESCE(secrets_ciphertext,''),desired_state,phase,generation,next_attempt, created_at, last_updated,`+grantBindings+`, EXISTS(SELECT FROM grant_dependencies WHERE prerequisite_id=resources.id)
         FROM resources
         WHERE resource_set_id = $1
         ORDER BY id`, resourceSetID)
@@ -364,7 +364,7 @@ func (s *ResourceStore) ListResourcesBySet(ctx context.Context, resourceSetID in
 	var out []resource.Resource
 	for rows.Next() {
 		var r resource.Resource
-		if err := rows.Scan(&r.ID, &r.ResourceSetID, &r.ResourceClassID, &r.OwnerID, &r.TeamID, &r.Spec, &r.Status, &r.DesiredState, &r.Phase, &r.Generation, &r.NextAttempt, &r.CreatedAt, &r.LastUpdated, bindings{&r.Dependencies}, &r.HasDependents); err != nil {
+		if err := rows.Scan(&r.ID, &r.ResourceSetID, &r.ResourceClassID, &r.OwnerID, &r.TeamID, &r.Spec, &r.Status, &r.SecretsCiphertext, &r.DesiredState, &r.Phase, &r.Generation, &r.NextAttempt, &r.CreatedAt, &r.LastUpdated, bindings{&r.Dependencies}, &r.HasDependents); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

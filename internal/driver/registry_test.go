@@ -1,6 +1,7 @@
 package driver
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -81,11 +82,30 @@ func TestDemo(t *testing.T) {
 	for _, state := range []resource.DesiredState{resource.Present, resource.Absent} {
 		r.DesiredState = state
 		for i := range 3 {
-			out, err := reg.Invoke(ctx, d, p, r, nil)
+			out, err := reg.Invoke(ctx, d, p, r, nil, nil)
 			if err != nil || out.Completed != (i > 0) || (out.RequeueAfter > 0) != (i == 0) {
 				t.Fatal(out, err)
 			}
 			r.Status = out.Status
 		}
+	}
+}
+
+type invalidSecretDriver struct{ Demo }
+
+func (invalidSecretDriver) Apply(context.Context, OperationInput) (Result, error) {
+	return Result{Completed: true, Status: []byte(`{"phase":"Applied"}`), Secrets: []byte(`{"wrong":"sensitive-value"}`)}, nil
+}
+
+func TestPrivateOutputValidation(t *testing.T) {
+	d := invalidSecretDriver{}
+	reg, err := New(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Provisioners.Close()
+	_, err = reg.Invoke(t.Context(), d, resource.ProvisionerRecord{Type: resource.NullType, Spec: []byte("{}")}, resource.Resource{DesiredState: resource.Present}, nil, nil)
+	if err != resource.ErrConfiguration {
+		t.Fatal("invalid secrets must produce a sanitized error")
 	}
 }

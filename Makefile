@@ -67,3 +67,8 @@ prod-migrate:
 .PHONY: cli
 cli:
 	go build -o bin/mcmctl ./cmd/mcmctl
+
+.PHONY: openbao-install
+BAO_STATE ?= $(HOME)/.mcm/openbao-$(K8S_CONTEXT)
+openbao-install:
+	./scripts/install-openbao.sh "$(K8S_CONTEXT)" "$(BAO_STATE)"

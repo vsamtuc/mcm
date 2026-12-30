@@ -54,7 +54,7 @@ func (s *Service) Provisioner(ctx context.Context, id int64) (resource.Provision
 	if err := requireAdmin(ctx); err != nil {
 		return resource.ProvisionerDetail{}, err
 	}
-	p, err := s.store.GetProvisioner(ctx, id)
+	p, err := s.loadProvisioner(ctx, id)
 	if err != nil {
 		return resource.ProvisionerDetail{}, err
 	}
@@ -87,7 +87,11 @@ func (s *Service) CreateProvisioner(ctx context.Context, in resource.Provisioner
 	if err := s.validateProvisioner(p); err != nil {
 		return resource.ProvisionerInfo{}, err
 	}
-	p, err := s.store.CreateProvisioner(ctx, p)
+	p, err := s.protectProvisioner(ctx, p)
+	if err != nil {
+		return resource.ProvisionerInfo{}, err
+	}
+	p, err = s.store.CreateProvisioner(ctx, p)
 	return p.Info(), err
 }
 
@@ -105,7 +109,7 @@ func (s *Service) withTarget(ctx context.Context, id int64, mutate bool, fn func
 	ran := false
 	err := s.store.WithProvisioner(ctx, id, func() error {
 		ran = true
-		p, err := s.store.GetProvisioner(ctx, id)
+		p, err := s.loadProvisioner(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -135,6 +139,10 @@ func (s *Service) UpdateProvisioner(ctx context.Context, id int64, in resource.P
 			p.Spec = in.Spec
 		}
 		if err := s.validateProvisioner(p); err != nil {
+			return err
+		}
+		p, err := s.protectProvisioner(ctx, p)
+		if err != nil {
 			return err
 		}
 		return s.store.UpdateProvisioner(ctx, p)

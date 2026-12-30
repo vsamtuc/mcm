@@ -17,6 +17,7 @@ import (
 	"github.com/vsamtuc/mcm/internal/driver"
 	"github.com/vsamtuc/mcm/internal/service"
 	"github.com/vsamtuc/mcm/internal/store/memory"
+	"github.com/vsamtuc/mcm/internal/testsupport/secret"
 	api "github.com/vsamtuc/mcm/internal/transport/http"
 	"github.com/vsamtuc/mcm/pkg/application"
 )
@@ -31,7 +32,7 @@ func TestWorkflow(t *testing.T) {
 	if err = registry.Sync(t.Context(), st); err != nil {
 		t.Fatal(err)
 	}
-	svc := service.NewWithDrivers(st, nil, registry)
+	svc := service.NewWithDrivers(st, nil, registry).WithSecrets(&secret.Fake{})
 	mux, err := api.NewMux(nil, svc, api.AuthConfig{DevMode: true})
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +110,7 @@ func TestWorkflow(t *testing.T) {
 	call("professor", "resource provisioners 1 1", "cluster")
 	call("professor", "resource schema 1 set", "Generated name prefix")
 	file := t.TempDir() + "/seed.json"
-	if err := os.WriteFile(file, []byte(`{"prefix":"lab"}`), 0600); err != nil {
+	if err := os.WriteFile(file, []byte(`{"prefix":"lab","credential":true}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	call("student", "resource create-set 1 1", "error:403")
@@ -120,6 +121,8 @@ func TestWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	call("student", "team get 1 1", "Resource 1 · active")
+	call("student", "resource schema 1 secrets", "password")
+	call("student", "resource secrets 1 1", "password")
 	call("student", "team acquire 1 1 1", "error:409")
 	call("student", "team release 1 1 1 --yes", "deleting")
 	if err := svc.ProcessResource(t.Context(), 1); err != nil {

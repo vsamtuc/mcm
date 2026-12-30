@@ -9,6 +9,7 @@ import (
 	"github.com/vsamtuc/mcm/internal/driver"
 	"github.com/vsamtuc/mcm/internal/service"
 	"github.com/vsamtuc/mcm/internal/store/memory"
+	"github.com/vsamtuc/mcm/internal/testsupport/secret"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/resource"
 )
@@ -42,6 +43,9 @@ func TestTeamWorkflow(t *testing.T) {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r.WithContext(auth.WithUser(r.Context(), u)))
 		result := w.Body.String()
+		if strings.HasSuffix(path, "/secrets") && w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("cacheable credentials")
+		}
 		if w.Code != status || strings.Contains(result, "template rendering error") {
 			t.Fatalf("%s %s %s: got %d want %d %.300s", sub, method, path, w.Code, status, result)
 		}
@@ -275,7 +279,9 @@ func TestTeamWorkflow(t *testing.T) {
 	request("prof", "GET", inventory, "", 200, "No resources have been acquired yet")
 	request("alice", "GET", inventory, "", 403)
 	request("other", "GET", inventory, "", 403)
-	request("prof", "POST", sets, `{"class_id":1,"owner_type":"Student"}`, 201)
+	request("prof", "POST", sets, `{"class_id":1,"owner_type":"Student","spec":{"credential":true}}`, 503)
+	svc.WithSecrets(&secret.Fake{})
+	request("prof", "POST", sets, `{"class_id":1,"owner_type":"Student","spec":{"credential":true}}`, 201)
 	request("alice", "POST", sets+"/6/acquire", `{"username":"carol"}`, 403)
 	request("other", "POST", sets+"/6/acquire", `{"username":"alice"}`, 403)
 	request("prof", "POST", sets+"/6/acquire", `{"username":"unknown"}`, 409)
@@ -287,6 +293,17 @@ func TestTeamWorkflow(t *testing.T) {
 	request("prof", "POST", inventory, "action=acquire&id=6&username=carol", 200, "resource limit")
 	if err := svc.ProcessResource(t.Context(), 8); err != nil {
 		t.Fatal(err)
+	}
+	const reveal = "/api/courses/1/grants/8/secrets"
+	for _, actor := range []string{"alice", "admin", "prof"} {
+		request(actor, "POST", reveal, "", 200, "password")
+	}
+	request("alice", "POST", "/courses/1/grants/8/secrets", "", 200, "Private credentials")
+	request("carol", "POST", reveal, "", 403)
+	request("other", "POST", reveal, "", 403)
+	request("alice", "POST", "/api/courses/2/grants/8/secrets", "", 403)
+	if body := request("alice", "GET", "/api/courses/1/grants", "", 200, "has_secrets"); strings.Contains(body, "password") || strings.Contains(body, "test:") {
+		t.Fatal("grant response leaked secrets")
 	}
 	sorted := request("admin", "GET", inventory+"?sort=owner&dir=asc", "", 200, `id="grant-8"`, `id="grant-9"`, "Confirm release", `aria-sort="ascending"`)
 	if strings.Index(sorted, `id="grant-8"`) > strings.Index(sorted, `id="grant-9"`) {
@@ -307,6 +324,7 @@ func TestTeamWorkflow(t *testing.T) {
 	request("prof", "POST", bulk, `{"confirm":false}`, 400)
 	request("prof", "POST", inventory, "action=release-all", 400)
 	request("prof", "POST", inventory, "action=release&id=8", 303)
+	request("admin", "POST", reveal, "", 404)
 	body := `{"confirm":true,"count":2,"snapshot":"` + plan.Snapshot + `"}`
 	request("other", "POST", bulk, body, 403)
 	request("prof", "POST", bulk, body, 409)

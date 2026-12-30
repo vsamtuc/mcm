@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"github.com/vsamtuc/mcm/pkg/course"
@@ -122,6 +123,7 @@ type Service interface {
 	AcquireGrant(ctx context.Context, cid, setID int64) (resource.Grant, error)
 	AcquireGrantForStudent(ctx context.Context, cid, setID int64, username string) (resource.Grant, error)
 	Grants(ctx context.Context, cid int64) ([]resource.Grant, error)
+	GrantSecrets(ctx context.Context, cid, id int64) (json.RawMessage, error)
 	ReleaseGrant(ctx context.Context, cid, id int64, cascade bool) error
 	PreviewGrantReleases(ctx context.Context, cid int64) (resource.ReleasePlan, error)
 	ReleaseAllGrants(ctx context.Context, cid int64, expected resource.ReleasePlan) error

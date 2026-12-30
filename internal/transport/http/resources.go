@@ -18,6 +18,8 @@ import (
 func registerResourceRoutes(mux *http.ServeMux, h *coursePageHandler) {
 	mux.HandleFunc("GET /courses/{id}/resources", withCourseID(h.resourcesPage))
 	mux.HandleFunc("POST /courses/{id}/resources", withCourseID(h.resourcesPage))
+	mux.HandleFunc("POST /api/courses/{id}/grants/{grant}/secrets", withCourseID(h.revealSecrets))
+	mux.HandleFunc("POST /courses/{id}/grants/{grant}/secrets", withCourseID(h.revealSecrets))
 	mux.HandleFunc("GET /api/courses/{id}/grants", withCourseID(func(w http.ResponseWriter, r *http.Request, cid int64) {
 		items, err := h.service.Grants(r.Context(), cid)
 		if err != nil {
@@ -43,10 +45,16 @@ func registerResourceRoutes(mux *http.ServeMux, h *coursePageHandler) {
 			writeJSON(w, 200, schemas.SetSpec)
 		case "resource":
 			writeJSON(w, 200, schemas.ResourceSpec)
+		case "secrets":
+			if len(schemas.ResourceSecrets) == 0 {
+				writeError(w, 404, "no secrets schema")
+				return
+			}
+			writeJSON(w, 200, schemas.ResourceSecrets)
 		case "status":
 			writeJSON(w, 200, schemas.ResourceStatus)
 		default:
-			writeError(w, 400, "expected set, resource or status")
+			writeError(w, 400, "expected set, resource, status or secrets")
 		}
 	}))
 	mux.HandleFunc("GET /api/resource-classes", func(w http.ResponseWriter, r *http.Request) {
@@ -345,4 +353,26 @@ func (h *coursePageHandler) releaseAll(w http.ResponseWriter, r *http.Request, c
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+func (h *coursePageHandler) revealSecrets(w http.ResponseWriter, r *http.Request, cid int64) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+	id, err := strconv.ParseInt(r.PathValue("grant"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, 400, "invalid grant")
+		return
+	}
+	secrets, err := h.service.GrantSecrets(r.Context(), cid, id)
+	if err != nil {
+		handleCourseError(w, err)
+		return
+	}
+	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintf(w, "Private credentials for grant #%d. Close this page when finished.\n\n%s\n", id, secrets)
+		return
+	}
+	writeJSON(w, 200, secrets)
 }

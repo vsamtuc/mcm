@@ -12,13 +12,54 @@ spec:
         app.kubernetes.io/name: api
         app.kubernetes.io/component: backend
     spec:
+      serviceAccountName: api
+      automountServiceAccountToken: false
+      volumes:
+        - name: identity
+          projected:
+            sources:
+              - serviceAccountToken:
+                  audience: mcm-openbao
+                  expirationSeconds: 600
+                  path: jwt
+              - configMap:
+                  name: mcm-transit
+                  optional: true
+                  items:
+                    - {key: ca.crt, path: ca.crt}
+        - name: transit-auth
+          secret:
+            secretName: mcm-transit-auth
+            optional: true
       containers:
         - name: api
           image: docker.io/vsam/mcm:none  # overridden in overlays
           ports:
             - name: http
               containerPort: 8080
+          volumeMounts:
+            - name: identity
+              mountPath: /var/run/mcm/identity
+              readOnly: true
+            - name: transit-auth
+              mountPath: /var/run/mcm/transit
+              readOnly: true
           env:
+            - name: MCM_BAO_ADDR
+              valueFrom:
+                configMapKeyRef: {name: mcm-transit, key: address, optional: true}
+            - name: MCM_BAO_KEY
+              valueFrom:
+                configMapKeyRef: {name: mcm-transit, key: key, optional: true}
+            - name: MCM_BAO_TOKEN_FILE
+              valueFrom:
+                configMapKeyRef: {name: mcm-transit, key: tokenFile, optional: true}
+            - name: MCM_BAO_JWT_ROLE
+              valueFrom:
+                configMapKeyRef: {name: mcm-transit, key: jwtRole, optional: true}
+            - name: MCM_BAO_CA_FILE
+              valueFrom:
+                configMapKeyRef: {name: mcm-transit, key: caFile, optional: true}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

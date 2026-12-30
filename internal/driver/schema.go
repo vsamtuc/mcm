@@ -18,7 +18,7 @@ func schemaFor[T any]() json.RawMessage {
 	return b
 }
 
-type compiled struct{ set, spec, status *validate.Schema }
+type compiled struct{ set, spec, status, secrets *validate.Schema }
 
 func compile(raw json.RawMessage) (*validate.Schema, error) {
 	doc, err := validate.UnmarshalJSON(bytes.NewReader(raw))

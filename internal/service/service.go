@@ -15,6 +15,7 @@ import (
 
 // Service orchestrates application use cases on top of the persistence layer.
 type Service struct {
+	vault     SecretCipher
 	store     store.Store
 	directory application.RoleDirectory
 	drivers   *driver.Registry

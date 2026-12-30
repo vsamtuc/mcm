@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -12,15 +13,20 @@ import (
 // Demo simulates a grant without contacting an infrastructure provider.
 type Demo struct{}
 
+type demoSecrets struct {
+	Password string `json:"password" jsonschema:"minLength=16"`
+}
 type demoSet struct {
-	Limit    int    `json:"limit,omitempty" jsonschema:"minimum=1,default=1,description=Maximum grants per owner"`
-	Prefix   string `json:"prefix,omitempty" jsonschema:"minLength=1,maxLength=40,description=Generated name prefix"`
-	Deferred bool   `json:"deferred,omitempty" jsonschema:"description=Simulate asynchronous apply and deletion"`
+	Credential bool   `json:"credential,omitempty" jsonschema:"description=Generate a demonstration password using encrypted storage"`
+	Limit      int    `json:"limit,omitempty" jsonschema:"minimum=1,default=1,description=Maximum grants per owner"`
+	Prefix     string `json:"prefix,omitempty" jsonschema:"minLength=1,maxLength=40,description=Generated name prefix"`
+	Deferred   bool   `json:"deferred,omitempty" jsonschema:"description=Simulate asynchronous apply and deletion"`
 }
 type demoSpec struct {
-	Inputs   resource.Bindings `json:"inputs,omitempty"`
-	Name     string            `json:"name" jsonschema:"minLength=1"`
-	Deferred bool              `json:"deferred"`
+	Credential bool              `json:"credential,omitempty"`
+	Inputs     resource.Bindings `json:"inputs,omitempty"`
+	Name       string            `json:"name" jsonschema:"minLength=1"`
+	Deferred   bool              `json:"deferred"`
 }
 type demoStatus struct {
 	Phase string `json:"phase" jsonschema:"enum=Submitted,enum=Applied,enum=DeletionPending,enum=Deleted"`
@@ -36,7 +42,11 @@ func (Demo) Class() resource.ResourceClass {
 		Name: "demo", Version: "v1", Description: "Simulated resource for testing. No external infrastructure.", OwnerTypes: []resource.ResourceOwnerType{resource.OwnerTypeTeam, resource.OwnerTypeStudent, resource.OwnerTypeStudentInTeam}, ProvisionerTypes: []string{resource.NullType, "demo"}}
 }
 func (Demo) Schemas() Schemas {
-	return Schemas{SetSpec: schemaFor[demoSet](), ResourceSpec: schemaFor[demoSpec](), ResourceStatus: schemaFor[demoStatus]()}
+	return Schemas{ResourceSecrets: schemaFor[demoSecrets](), SetSpec: schemaFor[demoSet](), ResourceSpec: schemaFor[demoSpec](), ResourceStatus: schemaFor[demoStatus]()}
+}
+func (Demo) RequiresSecrets(set resource.ResourceSet) bool {
+	var seed demoSet
+	return json.Unmarshal(set.Spec, &seed) != nil || seed.Credential
 }
 func (Demo) ValidateSet(context.Context, resource.ResourceSet) error { return nil }
 func (Demo) BuildSpec(ctx context.Context, in SpecInput) (json.RawMessage, error) {
@@ -61,7 +71,7 @@ func (Demo) BuildSpec(ctx context.Context, in SpecInput) (json.RawMessage, error
 	for name, dep := range in.Dependencies {
 		inputs[name] = dep.ID
 	}
-	return json.Marshal(demoSpec{Inputs: inputs, Name: fmt.Sprintf("%s-%d-%s-%d", seed.Prefix, in.Course.ID, owner, in.ResourceID), Deferred: seed.Deferred})
+	return json.Marshal(demoSpec{Credential: seed.Credential, Inputs: inputs, Name: fmt.Sprintf("%s-%d-%s-%d", seed.Prefix, in.Course.ID, owner, in.ResourceID), Deferred: seed.Deferred})
 }
 func demoStep(ctx context.Context, in OperationInput, pending, done string) (Result, error) {
 	if err := ctx.Err(); err != nil {
@@ -92,7 +102,18 @@ func demoStep(ctx context.Context, in OperationInput, pending, done string) (Res
 	return out, nil
 }
 func (Demo) Apply(ctx context.Context, in OperationInput) (Result, error) {
-	return demoStep(ctx, in, "Submitted", "Applied")
+	out, err := demoStep(ctx, in, "Submitted", "Applied")
+	if err != nil || !out.Completed || len(in.Secrets) > 0 {
+		return out, err
+	}
+	var spec demoSpec
+	if err = json.Unmarshal(in.Resource.Spec, &spec); err != nil {
+		return Result{}, err
+	}
+	if spec.Credential {
+		out.Secrets, err = json.Marshal(demoSecrets{Password: rand.Text()})
+	}
+	return out, err
 }
 func (Demo) Delete(ctx context.Context, in OperationInput) (Result, error) {
 	return demoStep(ctx, in, "DeletionPending", "Deleted")

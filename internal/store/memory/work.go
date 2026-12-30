@@ -128,6 +128,7 @@ func (s *Store) SaveProgress(ctx context.Context, item resource.Resource) error 
 		prev.NextAttempt = item.NextAttempt
 	}
 	prev.Status = item.Status
+	prev.SecretsCiphertext = item.SecretsCiphertext
 	prev.LastUpdated = time.Now()
 	r.resources[item.ID] = prev
 	return ctx.Err()

@@ -671,6 +671,8 @@ func handleCourseError(w http.ResponseWriter, err error) {
 	switch {
 	case err == nil:
 		writeJSON(w, http.StatusOK, nil)
+	case errors.Is(err, resource.ErrSecretsUnavailable):
+		writeError(w, 503, err.Error())
 	case teamConflict(err), errors.Is(err, course.ErrEnrollmentClosed), errors.Is(err, course.ErrDuplicateCode):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, resource.ErrNotFound), errors.Is(err, course.ErrTeamMissing), errors.Is(err, course.ErrNotFound):

@@ -41,10 +41,10 @@ func (s *Store) DueResources(ctx context.Context, now time.Time) ([]resource.Res
 func (s *Store) SaveProgress(ctx context.Context, r resource.Resource) error {
 	// A concurrent release supersedes an in-flight Apply. Keep its returned
 	// status for cleanup, but never undo the newer deletion request.
-	_, err := s.db.ExecContext(ctx, `UPDATE resources SET status=$2,
+	_, err := s.db.ExecContext(ctx, `UPDATE resources SET status=$2,secrets_ciphertext=NULLIF($6,''),
  phase=CASE WHEN generation=$5 THEN $3 ELSE phase END,
  next_attempt=CASE WHEN generation=$5 THEN $4 ELSE next_attempt END,
- last_updated=now() WHERE id=$1`, r.ID, r.Status, r.Phase, r.NextAttempt, r.Generation)
+ last_updated=now() WHERE id=$1`, r.ID, r.Status, r.Phase, r.NextAttempt, r.Generation, r.SecretsCiphertext)
 	return err
 }
 

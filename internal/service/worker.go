@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"sync"
 	"time"
 
+	"github.com/vsamtuc/mcm/internal/driver"
 	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
@@ -105,13 +107,36 @@ func (s *Service) ProcessResource(ctx context.Context, id int64) error {
 		if err != nil {
 			return s.retry(ctx, r)
 		}
-		p, err := s.store.GetProvisioner(ctx, set.ProvisionerID)
+		p, err := s.loadProvisioner(ctx, set.ProvisionerID)
 		if err != nil {
 			return s.retry(ctx, r)
 		}
-		result, err := s.drivers.Invoke(ctx, d, p, r, deps)
+		if s.vault == nil && r.DesiredState == resource.Present && driver.RequiresSecrets(d, set) {
+			return s.retry(ctx, r)
+		}
+		var previous json.RawMessage
+		if r.SecretsCiphertext != "" {
+			if s.vault == nil {
+				return s.retry(ctx, r)
+			}
+			previous, err = s.vault.Decrypt(ctx, grantPurpose(r), r.SecretsCiphertext)
+			if err != nil {
+				return s.retry(ctx, r)
+			}
+		}
+		result, err := s.drivers.Invoke(ctx, d, p, r, deps, previous)
 		if err != nil {
 			return s.retry(ctx, r)
+		}
+		if result.Secrets != nil {
+			if s.vault == nil {
+				return s.retry(ctx, r)
+			}
+			ciphertext, err := s.vault.Encrypt(ctx, grantPurpose(r), result.Secrets)
+			if err != nil || ciphertext == "" {
+				return s.retry(ctx, r)
+			}
+			r.SecretsCiphertext = ciphertext
 		}
 		r.Status = result.Status
 		r.NextAttempt = nil

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/vsamtuc/mcm/internal/driver"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/resource"
@@ -263,12 +264,15 @@ func (s *Service) CreateResourceSet(ctx context.Context, courseID int64, rcID, p
 		return resource.ResourceSet{}, err
 	}
 	rs.ProvisionerID = provisionerID
-	p, err := s.store.GetProvisioner(ctx, rs.ProvisionerID)
+	p, err := s.loadProvisioner(ctx, rs.ProvisionerID)
 	if err != nil {
 		return resource.ResourceSet{}, err
 	}
 	if err = s.drivers.ValidateSet(ctx, d, rs, p); err != nil {
 		return resource.ResourceSet{}, err
+	}
+	if s.vault == nil && driver.RequiresSecrets(d, rs) {
+		return resource.ResourceSet{}, resource.ErrSecretsUnavailable
 	}
 	for name, id := range deps {
 		target, err := s.store.GetResourceSet(ctx, id)

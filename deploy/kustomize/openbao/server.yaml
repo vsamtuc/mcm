@@ -1,0 +1,68 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcm-openbao
+spec:
+  selector: {app.kubernetes.io/name: mcm-openbao}
+  ports:
+    - {name: https, port: 8200, targetPort: https}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcm-openbao
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app.kubernetes.io/name: mcm-openbao}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: mcm-openbao}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: openbao
+          image: docker.io/openbao/openbao:2.7.4
+          command: ["bao", "server", "-config=/etc/bao/server.hcl"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          ports:
+            - {name: https, containerPort: 8200}
+          env:
+            - name: BAO_PG_CONNECTION_URL
+              valueFrom:
+                secretKeyRef: {name: mcm-openbao-db, key: url}
+            - {name: BAO_ADDR, value: "https://127.0.0.1:8200"}
+            - {name: BAO_CACERT, value: "/run/bao/tls/tls.crt"}
+          volumeMounts:
+            - {name: config, mountPath: /etc/bao, readOnly: true}
+            - {name: seal, mountPath: /run/bao/seal, readOnly: true}
+            - {name: tls, mountPath: /run/bao/tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          readinessProbe:
+            httpGet: {scheme: HTTPS, port: https, path: /v1/sys/health}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: https}
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+      volumes:
+        - name: config
+          configMap: {name: mcm-openbao-config}
+        - name: seal
+          secret: {secretName: mcm-openbao-seal, defaultMode: 0440}
+        - name: tls
+          secret: {secretName: mcm-openbao-tls, defaultMode: 0440}
+        - name: tmp
+          emptyDir: {medium: Memory}

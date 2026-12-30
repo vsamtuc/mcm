@@ -52,11 +52,12 @@ const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
   resource classes
   resource sets COURSE
   resource grants COURSE
+  resource secrets COURSE GRANT  (prints private credentials)
   resource acquire COURSE SET [--for USERNAME]
   resource release-all COURSE [--yes]  (preview without --yes)
   resource release COURSE GRANT [--cascade] --yes
   resource remove-set COURSE SET [--cascade] --yes  (deletes all resources in the set)
-  resource schema CLASS set|resource|status
+  resource schema CLASS set|resource|status|secrets
   resource create-set COURSE CLASS [--owner team|student|student-in-team]
       [--depends NAME=SET]... [--provisioner ID] [--expires-at RFC3339] [--limit N] [--spec FILE|-]
   team list COURSE [--status forming|pending|finalized|disbanded]

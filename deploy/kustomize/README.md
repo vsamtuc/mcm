@@ -160,3 +160,124 @@ on that client for `mcmctl login --device`. Keep authorization code flow
 and PKCE S256 enabled. Use the public HTTPS realm and MCM URLs for shared deployments.
 The callback listens only on the workstation running the CLI. See the
 [CLI guide](../../cmd/mcmctl/README.md) for examples.
+
+## OpenBao Transit
+
+### Install the bundled service
+
+Both API overlays support the [OpenBao microservice](openbao/server.yaml).
+It is installed separately so that ordinary builds and application rollouts
+never generate a new seal. No OpenBao ingress or volume is required. A
+single replica uses the existing PostgreSQL server with a separate
+`openbao` database owned by `mcm_bao`. MCM and Keycloak retain their own
+databases. Workloads without Transit configuration can still run public
+demo grants.
+
+The installer targets the bundled PostgreSQL deployment in namespace
+`mcm`. Start PostgreSQL first. Use Bash, kubectl with Kustomize, jq,
+OpenSSL, flock, GNU coreutils and Python 3 with cryptography. The operator
+needs access to deploy resources, execute commands in the database and
+OpenBao pods and read the cluster's public service account signing keys.
+Use the normal migration workflow for schema 10 and deploy the API
+overlay with its dedicated service account.
+
+```sh
+make openbao-install K8S_CONTEXT=mcm
+kubectl --context=mcm -n mcm rollout restart deployment/mcm-api
+kubectl --context=mcm -n mcm rollout status deployment/mcm-api
+kubectl --context=mcm -n mcm exec deployment/mcm-openbao -- bao status
+```
+
+On first installation the script creates a private directory at
+`$HOME/.mcm/openbao-<context>`. Override `BAO_STATE` with an absolute,
+previously unused path outside the repository. OpenSSL generates a random
+32-byte seal once. Kustomize packages it as the immutable
+`mcm-openbao-seal` Secret and creates separate database and TLS Secrets.
+Reruns check the original key and reuse it. Do not print the rendered
+private Kustomization, commit the directory or pass it to CI as an artifact.
+Protect Secret access, pod creation, workload edits and exec permissions
+in this namespace. Enable encryption of Kubernetes Secrets at rest.
+
+The installer enables Transit, creates key `mcm`, sets policy and revokes
+the bootstrap root token. If interrupted before revocation, secure the
+temporary `init.json` as a root credential and resume with the same state
+directory. After initialization the three recovery shares are separate
+files. Distribute these to independent custodians and remove the local
+copies once verified. Two shares are needed for administrative recovery.
+Do not store the shares and database backup together.
+
+The API exchanges its ten-minute projected service account JWT for a
+five-minute OpenBao token. The role binds issuer, audience `mcm-openbao`
+and subject `system:serviceaccount:mcm:mcm-api`. No cluster role or stored
+OpenBao client token is needed. The JWT backend uses a snapshot of the
+cluster's public RSA signing keys. Before replacing those keys, have an
+OpenBao operator update `auth/jwt/config` with the old and new public keys
+using [bao-jwt.py](../../scripts/bao-jwt.py). Update the issuer and public
+keys when restoring to a different cluster.
+
+The bundled installer uses the development PostgreSQL connection without
+TLS and a self-signed HTTPS certificate trusted only by the Transit client.
+For production use verified PostgreSQL TLS, a managed certificate and
+secure recovery custody. The generated certificate expires after 365 days.
+Renew before expiry by replacing `tls.crt` and `tls.key` in the protected
+directory with a matching pair covering the service DNS and 127.0.0.1.
+Reapply the private Kustomization using server-side apply and restart
+OpenBao and the API. Leave `seal.key` untouched.
+
+### Backup and restore
+
+Back up both `mcm` and `openbao` in PostgreSQL. Quiesce writes and key
+rotation for consistent logical backups, or use a consistent physical backup
+of the PostgreSQL cluster. Preserve database ownership and role credentials
+or recreate them on restore. Include Keycloak for a complete site restore.
+Store the original seal key and its ID (`mcm-seal-1`) separately in durable
+protected storage. Recovery shares cannot replace the seal. Preserve older
+seal keys for matching historical backups when rotating.
+
+For a restore, keep the API and OpenBao stopped, restore PostgreSQL and
+recreate the Secrets from the matching protected files. Start OpenBao with
+the same seal ID and key. Verify initialized and unsealed status and decrypt
+a pre-backup test value before enabling the API. Never initialize an empty
+replacement database to recover existing ciphertext. See the upstream
+[static seal](https://openbao.org/docs/configuration/seal/static/) and
+[PostgreSQL storage](https://openbao.org/docs/configuration/storage/postgresql/)
+documentation.
+
+### Alternative external service
+
+Use a durable OpenBao installation, a dedicated key per MCM deployment and
+a trusted CA. Enable the Transit engine at `transit/` and create the key
+once as an OpenBao operator. For a key called `mcm`, grant the MCM identity
+only these capabilities.
+
+```hcl
+path "transit/encrypt/mcm" { capabilities = ["update"] }
+path "transit/decrypt/mcm" { capabilities = ["update"] }
+```
+
+See the [Transit API](https://openbao.org/docs/api/secret/transit/) for
+key management. Supply a renewable service token using a token file. MCM
+rereads it on each request. The operator or an agent must renew or replace
+it. Keep the token out of manifests, logs and command-line arguments.
+
+For Kubernetes, provision the following objects in the MCM namespace
+before rolling out the API, substituting the correct context and endpoint.
+
+```sh
+kubectl -n mcm create secret generic mcm-transit-auth --from-file=token=/secure/path/to/token
+kubectl -n mcm create configmap mcm-transit \
+  --from-literal=address=https://bao.example.edu:8200 \
+  --from-literal=key=mcm \
+  --from-literal=tokenFile=/var/run/mcm/transit/token
+kubectl -n mcm rollout restart deployment/mcm-api
+```
+
+For direct execution set `MCM_BAO_ADDR`, `MCM_BAO_KEY` and
+`MCM_BAO_TOKEN_FILE` together. The endpoint must have a certificate trusted
+by the API process. For private CAs, mount a trusted bundle and set
+`SSL_CERT_FILE`. Protect traffic between clients and MCM with TLS as well.
+
+PostgreSQL backups contain ciphertext. Back up OpenBao storage and protect
+its unseal or recovery material separately. Retain all key versions needed
+by live rows and retained backups. Test a restore before retiring keys.
+Never connect a persistent MCM database to an ephemeral development key.

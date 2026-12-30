@@ -34,6 +34,7 @@
       {{range .Grants}}
       <div class="flex flex-wrap gap-2 items-center">
         Resource #{{.ID}} · {{.Phase}}
+        {{if .HasSecrets}}<form method="post" action="/courses/{{$.Course.ID}}/grants/{{.ID}}/secrets"><button class="btn btn-sm btn-outline">Reveal credentials</button></form>{{end}}
         {{if $.Staff}}· {{with index $.Names .OwnerID}}{{.}}{{else}}Student #{{.OwnerID}}{{end}}{{end}}
         {{if .TeamID}}· Team #{{.TeamID}}{{end}}
         {{range $name,$id := .Dependencies}}<span>{{$name}} → #{{$id}}</span>{{end}}
@@ -170,6 +171,7 @@
                 </form>
               {{end}}
               {{range .IDs}}
+                {{if index $set.HasSecrets .}}<form method="post" action="/courses/{{$.Course.ID}}/grants/{{.}}/secrets"><button class="btn btn-sm btn-outline">Reveal credentials</button></form>{{end}}
                 <form method="post">
                   Resource #{{.}} · {{index $set.Phases .}}
                   {{range $name,$id := index $set.Bindings .}}<span>{{$name}} → #{{$id}}</span>{{end}}

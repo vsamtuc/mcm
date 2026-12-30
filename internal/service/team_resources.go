@@ -41,12 +41,15 @@ func (s *Service) acquireGrant(ctx context.Context, cid, tid, sid, setID int64, 
 	if err != nil {
 		return resource.Resource{}, err
 	}
-	p, err := s.store.GetProvisioner(ctx, set.ProvisionerID)
+	p, err := s.loadProvisioner(ctx, set.ProvisionerID)
 	if err != nil {
 		return resource.Resource{}, err
 	}
 	if err = s.drivers.ValidateSet(ctx, d, set, p); err != nil {
 		return resource.Resource{}, err
+	}
+	if s.vault == nil && driver.RequiresSecrets(d, set) {
+		return resource.Resource{}, resource.ErrSecretsUnavailable
 	}
 	build := func(id int64, c course.Course, t driver.TeamInfo, student resource.StudentInfo, deps map[string]resource.Resource) (json.RawMessage, error) {
 		in := driver.SpecInput{
@@ -99,6 +102,7 @@ func (s *Service) teamResources(ctx context.Context, cid int64, teams []course.T
 		}
 		ids := map[int64][]int64{}
 		bindings := map[int64]map[int64]map[string]int64{}
+		secrets := map[int64]map[int64]bool{}
 		blocked := map[int64]map[int64]bool{}
 		phases := map[int64]map[int64]string{}
 		for _, r := range items {
@@ -106,15 +110,19 @@ func (s *Service) teamResources(ctx context.Context, cid int64, teams []course.T
 				phases[r.OwnerID] = map[int64]string{}
 				bindings[r.OwnerID] = map[int64]map[string]int64{}
 				blocked[r.OwnerID] = map[int64]bool{}
+				secrets[r.OwnerID] = map[int64]bool{}
 			}
 			phases[r.OwnerID][r.ID] = string(r.Phase)
 			bindings[r.OwnerID][r.ID] = r.Dependencies
 			blocked[r.OwnerID][r.ID] = r.HasDependents
+			if canReveal(set, r) {
+				secrets[r.OwnerID][r.ID] = true
+			}
 			ids[r.OwnerID] = append(ids[r.OwnerID], r.ID)
 		}
 		for i, t := range teams {
 			if t.Status == course.Finalized {
-				teams[i].Resources = append(t.Resources, course.TeamResource{ExpiresAt: set.ExpiresAt, Dependencies: set.Dependencies, Bindings: bindings[t.ID], HasDependents: blocked[t.ID], Deleting: set.Deleting, SetID: set.ID, Name: class.Name, IDs: ids[t.ID], Limit: limit, Phases: phases[t.ID]})
+				teams[i].Resources = append(t.Resources, course.TeamResource{HasSecrets: secrets[t.ID], ExpiresAt: set.ExpiresAt, Dependencies: set.Dependencies, Bindings: bindings[t.ID], HasDependents: blocked[t.ID], Deleting: set.Deleting, SetID: set.ID, Name: class.Name, IDs: ids[t.ID], Limit: limit, Phases: phases[t.ID]})
 			}
 		}
 	}
@@ -219,7 +227,7 @@ func (s *Service) AcquireGrantForStudent(ctx context.Context, cid, setID int64, 
 }
 
 func grantView(set resource.ResourceSet, r resource.Resource) resource.Grant {
-	return resource.Grant{CreatedAt: r.CreatedAt, Releasing: r.DesiredState == resource.Absent, ID: r.ID, SetID: set.ID, OwnerType: set.OwnerType, OwnerID: r.OwnerID, TeamID: r.TeamID, Phase: r.Phase, Dependencies: r.Dependencies, HasDependents: r.HasDependents}
+	return resource.Grant{HasSecrets: canReveal(set, r), CreatedAt: r.CreatedAt, Releasing: r.DesiredState == resource.Absent, ID: r.ID, SetID: set.ID, OwnerType: set.OwnerType, OwnerID: r.OwnerID, TeamID: r.TeamID, Phase: r.Phase, Dependencies: r.Dependencies, HasDependents: r.HasDependents}
 }
 
 func (s *Service) Grants(ctx context.Context, cid int64) ([]resource.Grant, error) {

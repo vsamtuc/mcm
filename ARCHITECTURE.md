@@ -166,7 +166,7 @@ can all use the same Kubernetes provisioner. A driver can also work with
 several clusters. Deleting a course leaves the provisioner and its underlying
 infrastructure intact.
 
-A provisioner's JSON configuration is sensitive. Prefer secret references.
+A provisioner's JSON configuration is sensitive. MCM encrypts it with OpenBao Transit.
 Permission to select a provisioner for a course does not grant access to its
 credentials. Keep credentials out of generated resource specifications,
 client-visible status, logs and errors.
@@ -189,12 +189,50 @@ from a template and apply it to the selected cluster. Once the object exists
 in the Kubernetes API, the driver can report `{"phase":"Applied"}`.
 Other drivers can use their provider's API directly.
 
+### Confidential resource output
+
+A third JSON object, `secrets`, holds private driver output such as a generated
+password. The registry validates it against the class's secrets schema. The
+worker encrypts it via [OpenBao Transit](internal/transit/client.go) before
+saving ciphertext and status together in PostgreSQL. The driver receives its
+own previous secret on subsequent operations. A nil output preserves it.
+Named dependencies expose spec and status without decrypted credentials.
+Never put private values in spec, status, logs or errors.
+
+The [OpenBao service](deploy/kustomize/openbao) stores its keyring and
+policies in a dedicated PostgreSQL database. The static seal key is mounted
+only in OpenBao. The API authenticates with its projected Kubernetes identity
+and receives a short-lived token scoped to encrypt and decrypt with the MCM
+key. PostgreSQL backups require a separate copy of the static seal key.
+
+Transit also protects new and updated provisioner specs. Null has no credentials.
+Existing demo settings are public and remain readable. A deployment without
+Transit can run the public demo. It rejects sets that require credentials.
+An unavailable key or invalid ciphertext prevents disclosure. Workers retry
+failed operations. Drivers must tolerate failure between an external change
+and saving the result. For a password needed to create an external account,
+return the generated secret in an incomplete step first. Use the persisted
+value on the next step so retries cannot lose a one-time password.
+
+Only a dedicated POST reveals a grant's secrets. The caller must be the
+enrolled owner, a current member for a shared team grant, a primary course
+instructor or an MCM admin. Membership grants belong to one student.
+MCM rechecks access after decryption, records the actor and grant ID, and
+disables response caching. Only active, unexpired grants with no pending
+release qualify. Deactivation alone preserves access. A former team member
+can retain a previously copied password. Providers must rotate or revoke
+shared credentials when that risk matters.
+
+Deleting the grant removes its ciphertext from the live database. Restoring
+a backup requires the corresponding OpenBao key versions and recovery
+material. See [deployment guidance](deploy/kustomize/README.md#openbao-transit).
+
 ### JSON Schema and validation
 
 JSON Schema Draft 2020-12 is the contract shared by the API, UI and
 `mcmctl`. Provisioner types define schemas for their configuration. Resource
 drivers publish versioned schemas for set specs, generated resource specs
-and status. Include field descriptions, constraints and examples.
+and status, plus an optional secrets schema. Include field descriptions, constraints and examples.
 
 Prefer generating schemas from annotated Go structs. Driver authors can
 extend the generated schema or supply a handwritten one. If descriptions

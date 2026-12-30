@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"github.com/vsamtuc/mcm/internal/service"
 	"github.com/vsamtuc/mcm/internal/store/memory"
 	testpg "github.com/vsamtuc/mcm/internal/testsupport/postgres"
+	"github.com/vsamtuc/mcm/internal/testsupport/secret"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/resource"
@@ -44,8 +46,19 @@ func exerciseDependencies(t *testing.T, st interface {
 	check(err)
 	defer reg.Provisioners.Close()
 	check(reg.Sync(ctx, st))
-	svc := service.NewWithDrivers(st, nil, reg)
+	svc := service.NewWithDrivers(st, nil, reg).WithSecrets(&secret.Fake{})
 	admin := auth.WithUser(ctx, auth.User{Subject: "admin", Roles: []string{"admin"}})
+	target, err := svc.CreateProvisioner(admin, resource.ProvisionerInput{Type: "demo", Name: "secure", Spec: []byte(`{"unhealthy":true}`)})
+	check(err)
+	stored, err := st.GetProvisioner(ctx, target.ID)
+	check(err)
+	if !bytes.Contains(stored.Spec, []byte("transit_ciphertext")) || bytes.Contains(stored.Spec, []byte("unhealthy")) {
+		t.Fatal("plaintext provisioner spec")
+	}
+	if err = svc.CheckProvisioner(admin, target.ID); !errors.Is(err, resource.ErrUnhealthy) {
+		t.Fatal("provisioner decryption", err)
+	}
+	check(svc.DeleteProvisioner(admin, target.ID))
 	max := 3
 	newCourse := func(code string) int64 {
 		c, err := svc.CreateCourse(admin, course.CreateCourseInput{Code: code, Title: "Lab", Term: "Spring", AddDropDeadline: time.Now().Add(time.Hour), MaxTeamSize: &max})
@@ -69,7 +82,7 @@ func exerciseDependencies(t *testing.T, st interface {
 		if owner == member {
 			pid = 1
 		}
-		set, err := svc.CreateResourceSet(admin, cid, 1, pid, owner, map[string]any{"limit": limit}, deps, nil)
+		set, err := svc.CreateResourceSet(admin, cid, 1, pid, owner, map[string]any{"limit": limit, "credential": true}, deps, nil)
 		check(err)
 		return set.ID
 	}
@@ -200,6 +213,19 @@ func exerciseDependencies(t *testing.T, st interface {
 		t.Fatal(p)
 	}
 	process(p.ID)
+	for _, user := range []context.Context{alice, bob, admin} {
+		value, e := svc.GrantSecrets(user, cid, n.ID)
+		check(e)
+		if len(value) == 0 || get(n.ID).SecretsCiphertext == "" {
+			t.Fatal("missing encrypted team credentials")
+		}
+	}
+	if _, e := svc.GrantSecrets(bob, cid, p.ID); !errors.Is(e, course.ErrForbidden) {
+		t.Fatal("membership leak", e)
+	}
+	if _, e := svc.GrantSecrets(alice, cid, p.ID); e != nil {
+		t.Fatal(e)
+	}
 	l := acquire(alice, leaf)
 	process(l.ID)
 	if get(l.ID).Phase != resource.Active {
@@ -262,6 +288,9 @@ func exerciseDependencies(t *testing.T, st interface {
 	check(err)
 	if get(p.ID).Phase != resource.Deleting || get(a.ID).Phase != resource.Active || get(n.ID).Phase != resource.Active {
 		t.Fatal("membership cleanup crossed scope")
+	}
+	if _, e := svc.GrantSecrets(alice, cid, n.ID); !errors.Is(e, course.ErrForbidden) {
+		t.Fatal("former member could reveal credentials", e)
 	}
 	if err = svc.ReleaseGrant(alice, cid, n.ID, false); !errors.Is(err, course.ErrForbidden) {
 		t.Fatal("former member", err)

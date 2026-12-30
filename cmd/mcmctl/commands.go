@@ -49,6 +49,13 @@ func (c *cli) command(a []string) error {
 		if a[1] == "grants" && len(a) == 3 {
 			return c.request("GET", grants, nil, &[]resource.Grant{})
 		}
+		if a[1] == "secrets" && len(a) == 4 && number(a[3]) {
+			var secret json.RawMessage
+			if err := c.do("POST", grants+"/"+a[3]+"/secrets", nil, &secret); err != nil {
+				return err
+			}
+			return json.NewEncoder(c.out).Encode(secret)
+		}
 		if a[1] == "acquire" && len(a) >= 4 && number(a[3]) {
 			var input any
 			if len(a) != 4 {
@@ -95,9 +102,9 @@ func (c *cli) command(a []string) error {
 		}
 		if a[1] == "schema" && len(a) == 4 {
 			switch a[3] {
-			case "set", "resource", "status":
+			case "set", "resource", "status", "secrets":
 			default:
-				return errors.New("expected set, resource or status")
+				return errors.New("expected set, resource, status or secrets")
 			}
 			var doc json.RawMessage
 			if err := c.do("GET", "/api/resource-classes/"+a[2]+"/schemas/"+a[3], nil, &doc); err != nil {

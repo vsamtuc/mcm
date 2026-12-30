@@ -64,6 +64,11 @@ func NewWithFactories(factories []ProvisionerFactory, drivers ...Driver) (*Regis
 		if v.status, err = compile(schemas.ResourceStatus); err != nil {
 			return nil, fmt.Errorf("%v status: %w", k, err)
 		}
+		if len(schemas.ResourceSecrets) > 0 {
+			if v.secrets, err = compile(schemas.ResourceSecrets); err != nil {
+				return nil, fmt.Errorf("%v secrets: %w", k, err)
+			}
+		}
 		r.validators[k] = v
 		r.byClass[k] = d
 		r.classes = append(r.classes, c)
@@ -137,13 +142,13 @@ func (r *Registry) BuildSpec(ctx context.Context, d Driver, in SpecInput) (json.
 }
 
 // Invoke runs exactly one step. Waiting for the next step never holds the gate.
-func (r *Registry) Invoke(ctx context.Context, d Driver, p resource.ProvisionerRecord, item resource.Resource, deps map[string]resource.Resource) (out Result, err error) {
+func (r *Registry) Invoke(ctx context.Context, d Driver, p resource.ProvisionerRecord, item resource.Resource, deps map[string]resource.Resource, secrets json.RawMessage) (out Result, err error) {
 	c := d.Class()
 	if !slices.Contains(c.ProvisionerTypes, p.Type) {
 		return out, resource.ErrConfiguration
 	}
 	err = r.Provisioners.With(ctx, p, func(instance Provisioner) error {
-		in := OperationInput{Dependencies: deps, Resource: item, Provisioner: instance}
+		in := OperationInput{Secrets: secrets, Dependencies: deps, Resource: item, Provisioner: instance}
 		var e error
 		switch item.DesiredState {
 		case resource.Present:
@@ -159,7 +164,11 @@ func (r *Registry) Invoke(ctx context.Context, d Driver, p resource.ProvisionerR
 		if out.RequeueAfter < 0 || (!out.Completed && out.RequeueAfter == 0) || (item.DesiredState == resource.Absent && out.Completed && out.RequeueAfter != 0) {
 			return fmt.Errorf("invalid driver requeue interval")
 		}
-		return check(r.validators[key{c.Name, c.Version}].status, out.Status)
+		v := r.validators[key{c.Name, c.Version}]
+		if out.Secrets != nil && (v.secrets == nil || check(v.secrets, out.Secrets) != nil) {
+			return resource.ErrConfiguration
+		}
+		return check(v.status, out.Status)
 	})
 	return
 }

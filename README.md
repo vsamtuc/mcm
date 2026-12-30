@@ -180,10 +180,11 @@ personal grants. Both preserve shared team grants.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| GET | `/api/resource-classes/{id}/schemas/{kind}` | Export a JSON Schema for `set`, `resource` or `status` |
+| GET | `/api/resource-classes/{id}/schemas/{kind}` | Export a JSON Schema for `set`, `resource`, `status` or `secrets` |
 | GET | `/api/resource-classes` | Discover supported classes and versions when signed in |
 | GET | `/api/courses/{id}/provisioners?class_id=1` | Discover compatible IDs, names and types as a course manager |
 | GET | `/api/courses/{id}/team-sets` | List all owner types and bindings. Managers also see removal previews |
+| POST | `/api/courses/{id}/grants/{grant}/secrets` | Reveal credentials for an active grant as owner or manager |
 | GET | `/api/courses/{id}/grants` | List grants visible to the caller |
 | POST | `/api/courses/{id}/team-sets/{set}/acquire` | Send an empty body for self-service or `{"username":"alice"}` as a course manager |
 | DELETE | `/api/courses/{id}/grants/{grant}` | Release as owner, current team member for a shared grant, or manager |
@@ -249,7 +250,7 @@ historical schema fixture from commit `d5c9da7`.
 ## Database migrations
 
 Outside development mode, MCM requires `DATABASE_URL` and a clean schema at
-**version 9**. The application checks this on startup. Run migrations
+**version 10**. The application checks this on startup. Run migrations
 separately using the [Kubernetes job](deploy/kustomize/README.md) or an
 installed golang-migrate CLI against the intended database.
 
@@ -294,6 +295,8 @@ at ID 1 and no demo sets using Null.
 Migration 0008 adds membership ownership and named set and grant bindings.
 Existing grants have no dependencies. Before downgrading, remove dependent
 sets and release student and membership demo grants.
+
+Migration 0010 adds encrypted grant output. Downgrading requires removal of encrypted grants and provisioners. See [OpenBao Transit](deploy/kustomize/README.md#openbao-transit) for setup.
 
 Migration 0009 adds optional resource set expiration. Existing sets stay open.
 Remove sets with deadlines before downgrading to version 8.

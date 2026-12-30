@@ -17,12 +17,13 @@ import (
 	appservice "github.com/vsamtuc/mcm/internal/service"
 	memorystore "github.com/vsamtuc/mcm/internal/store/memory"
 	pgstore "github.com/vsamtuc/mcm/internal/store/postgres"
+	"github.com/vsamtuc/mcm/internal/transit"
 	"github.com/vsamtuc/mcm/pkg/application"
 )
 
 const (
 	// expectedSchemaVersion is the schema version this executable expects the database to be at.
-	expectedSchemaVersion int64 = 9
+	expectedSchemaVersion int64 = 10
 
 	// schemaCheckTimeout is the maximum time to wait for the database schema verification.
 	schemaCheckTimeout = 5 * time.Second
@@ -56,12 +57,21 @@ func (a *App) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	var vault appservice.SecretCipher
+	addr, key, file := os.Getenv("MCM_BAO_ADDR"), os.Getenv("MCM_BAO_KEY"), os.Getenv("MCM_BAO_TOKEN_FILE")
+	role, ca := os.Getenv("MCM_BAO_JWT_ROLE"), os.Getenv("MCM_BAO_CA_FILE")
+	if addr != "" || key != "" || file != "" || role != "" || ca != "" {
+		vault, err = transit.NewWithIdentity(addr, key, file, role, ca)
+		if err != nil {
+			return err
+		}
+	}
 	if a.devel {
 		st := memorystore.New()
 		if err := registry.Sync(ctx, st); err != nil {
 			return err
 		}
-		a.startWorkers(appservice.NewWithDrivers(st, a.directory, registry), registry.Provisioners)
+		a.startWorkers(appservice.NewWithDrivers(st, a.directory, registry).WithSecrets(vault), registry.Provisioners)
 		a.schemaReady.Store(true)
 		return nil
 	}
@@ -83,7 +93,7 @@ func (a *App) Start(ctx context.Context) error {
 		return err
 	}
 	a.db = db
-	a.startWorkers(appservice.NewWithDrivers(st, a.directory, registry), registry.Provisioners)
+	a.startWorkers(appservice.NewWithDrivers(st, a.directory, registry).WithSecrets(vault), registry.Provisioners)
 	a.schemaReady.Store(true)
 	return nil
 }

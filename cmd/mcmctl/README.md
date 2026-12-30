@@ -319,3 +319,21 @@ MCM_DEV_USER='sub=student&username=Jo&roles=student' mcmctl enroll 1
 mcmctl roster list 1
 unset MCM_DEV_USER
 ```
+
+### Reveal grant credentials
+
+With [OpenBao Transit](../../deploy/kustomize/README.md#openbao-transit)
+configured, a manager can create a demo set that generates a sample password.
+
+```sh
+mcmctl resource schema 1 secrets
+echo '{"credential":true}' | mcmctl resource create-set 3 1 --owner student --spec -
+mcmctl --json resource grants 3
+```
+
+After acquisition, look for `has_secrets` on an active grant. Run
+`mcmctl resource secrets 3 12` to print the private JSON for grant 12.
+Keep this output out of logs and shared terminals. The UI offers **Reveal
+credentials**. The eligible owner, current members of an owning team,
+primary course instructors and MCM admins may reveal credentials.
+An individual membership grant is private from other students.

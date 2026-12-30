@@ -13,6 +13,7 @@ labels:
 resources:
   - namespace.yaml
   - mcm-deployment.yaml
+  - api-identity.yaml
   - mcm-service.yaml
   - mcm-ingress.yaml
   - postgres-statefulset.yaml

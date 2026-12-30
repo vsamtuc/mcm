@@ -91,19 +91,20 @@ type ResourceSet struct {
 // Resource is a persistent grant. Phase belongs to MCM. Status belongs to
 // the driver. A nil NextAttempt means no scheduled work.
 type Resource struct {
-	TeamID          int64           `json:"team_id,omitempty"`
-	HasDependents   bool            `json:"-"`
-	Dependencies    Bindings        `json:"dependencies,omitempty"`
-	DesiredState    DesiredState    `json:"desired_state"`
-	Phase           Phase           `json:"phase"`
-	Generation      int64           `json:"generation"`
-	NextAttempt     *time.Time      `json:"-"`
-	ID              int64           `json:"id"`
-	ResourceSetID   int64           `json:"resource_set_id"`
-	ResourceClassID int64           `json:"resource_class_id"`
-	OwnerID         int64           `json:"owner_id"`
-	Spec            json.RawMessage `json:"spec"`
-	Status          json.RawMessage `json:"status"`
+	SecretsCiphertext string          `json:"-"`
+	TeamID            int64           `json:"team_id,omitempty"`
+	HasDependents     bool            `json:"-"`
+	Dependencies      Bindings        `json:"dependencies,omitempty"`
+	DesiredState      DesiredState    `json:"desired_state"`
+	Phase             Phase           `json:"phase"`
+	Generation        int64           `json:"generation"`
+	NextAttempt       *time.Time      `json:"-"`
+	ID                int64           `json:"id"`
+	ResourceSetID     int64           `json:"resource_set_id"`
+	ResourceClassID   int64           `json:"resource_class_id"`
+	OwnerID           int64           `json:"owner_id"`
+	Spec              json.RawMessage `json:"spec"`
+	Status            json.RawMessage `json:"status"`
 
 	// some extra metadata
 	CreatedAt   time.Time `json:"created_at"`
@@ -111,7 +112,8 @@ type Resource struct {
 }
 
 type Schemas struct {
-	SetSpec        json.RawMessage `json:"set_spec"`
-	ResourceSpec   json.RawMessage `json:"resource_spec"`
-	ResourceStatus json.RawMessage `json:"resource_status"`
+	SetSpec         json.RawMessage `json:"set_spec"`
+	ResourceSpec    json.RawMessage `json:"resource_spec"`
+	ResourceStatus  json.RawMessage `json:"resource_status"`
+	ResourceSecrets json.RawMessage `json:"resource_secrets,omitempty"`
 }

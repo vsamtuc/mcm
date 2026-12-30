@@ -101,6 +101,7 @@
             <td class="whitespace-nowrap">{{.CreatedAt.UTC.Format "02 Jan 2006"}}<div class="text-xs opacity-70">{{.CreatedAt.UTC.Format "15:04 UTC"}}</div></td>
             <td>{{range $name,$id := .Dependencies}}<div class="whitespace-nowrap">{{$name}} → #{{$id}}</div>{{else}}—{{end}}</td>
             <td>
+              {{if .HasSecrets}}<form method="post" action="/courses/{{$.Course.ID}}/grants/{{.ID}}/secrets"><button class="btn btn-sm btn-outline">Reveal credentials</button></form>{{end}}
               {{if .Releasing}}<span class="text-xs">Release requested</span>
               {{else}}
               <details>
