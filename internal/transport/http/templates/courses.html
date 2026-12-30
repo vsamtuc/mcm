@@ -23,7 +23,7 @@
 
 {{define "fields"}}
 <div class="grid sm:grid-cols-2 gap-4">
-  <label>Course code<input class="input input-bordered w-full" name="code" maxlength="16" required value="{{if .}}{{.Code}}{{end}}"></label>
+  <label>Course code<input class="input input-bordered w-full" name="code" maxlength="16" pattern="[a-zA-Z]([a-zA-Z0-9\-]*[a-zA-Z0-9])?" title="Start with a letter. Use letters, digits and internal hyphens." required value="{{if .}}{{.Code}}{{end}}"></label>
   <label>Title<input class="input input-bordered w-full" name="title" required value="{{if .}}{{.Title}}{{end}}"></label>
   <label>Term<input class="input input-bordered w-full" name="term" maxlength="16" required value="{{if .}}{{.Term}}{{end}}"></label>
   <label>Team formation
@@ -139,7 +139,7 @@
       <label>Expires at (UTC, optional)<input class="input input-bordered block" type="datetime-local" name="expires_at"></label>
       <p class="w-full">Grants are released at the earliest deadline for this set or its prerequisites. Leave blank for no additional deadline.</p>
       <label>Limit per owner<input class="input input-bordered block w-28" type="number" name="limit" value="1" min="1" required></label>
-      <label>Set spec (JSON, optional)<textarea class="textarea textarea-bordered block" name="spec" placeholder='{"prefix":"lab","deferred":true}'></textarea></label>
+      <label>Set spec (JSON, optional)<textarea class="textarea textarea-bordered block" name="spec" placeholder='{"prefix":"lab"}'></textarea></label>
       <button class="btn">Create resource set</button>
     </form>
     </details>

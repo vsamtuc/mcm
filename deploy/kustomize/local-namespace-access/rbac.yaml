@@ -1,0 +1,22 @@
+# Opt in only on dedicated teaching/test clusters. These verbs are cluster-wide.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mcm-local-namespaces
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mcm-local-namespaces
+subjects:
+  - kind: ServiceAccount
+    name: mcm-api
+    namespace: mcm
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: mcm-local-namespaces

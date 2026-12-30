@@ -39,11 +39,27 @@ func (Demo) Class() resource.ResourceClass {
 			"member":    {Class: "demo", Version: "v1", Owner: resource.OwnerTypeStudentInTeam},
 			"namespace": {Class: "demo", Version: "v1", Owner: resource.OwnerTypeTeam},
 		},
-		Name: "demo", Version: "v1", Description: "Simulated resource for testing. No external infrastructure.", OwnerTypes: []resource.ResourceOwnerType{resource.OwnerTypeTeam, resource.OwnerTypeStudent, resource.OwnerTypeStudentInTeam}, ProvisionerTypes: []string{resource.NullType, "demo"}}
+		Name:        "demo",
+		Version:     "v1",
+		Description: "Simulated resource for testing. No external infrastructure.",
+		OwnerTypes: []resource.ResourceOwnerType{
+			resource.OwnerTypeTeam,
+			resource.OwnerTypeStudent,
+			resource.OwnerTypeStudentInTeam,
+		},
+		ProvisionerTypes: []string{resource.NullType, "demo"},
+	}
 }
+
 func (Demo) Schemas() Schemas {
-	return Schemas{ResourceSecrets: schemaFor[demoSecrets](), SetSpec: schemaFor[demoSet](), ResourceSpec: schemaFor[demoSpec](), ResourceStatus: schemaFor[demoStatus]()}
+	return Schemas{
+		ResourceSecrets: schemaFor[demoSecrets](),
+		SetSpec:         schemaFor[demoSet](),
+		ResourceSpec:    schemaFor[demoSpec](),
+		ResourceStatus:  schemaFor[demoStatus](),
+	}
 }
+
 func (Demo) RequiresSecrets(set resource.ResourceSet) bool {
 	var seed demoSet
 	return json.Unmarshal(set.Spec, &seed) != nil || seed.Credential
@@ -71,7 +87,12 @@ func (Demo) BuildSpec(ctx context.Context, in SpecInput) (json.RawMessage, error
 	for name, dep := range in.Dependencies {
 		inputs[name] = dep.ID
 	}
-	return json.Marshal(demoSpec{Credential: seed.Credential, Inputs: inputs, Name: fmt.Sprintf("%s-%d-%s-%d", seed.Prefix, in.Course.ID, owner, in.ResourceID), Deferred: seed.Deferred})
+	return json.Marshal(demoSpec{
+		Credential: seed.Credential,
+		Inputs:     inputs,
+		Name:       fmt.Sprintf("%s-%d-%s-%d", seed.Prefix, in.Course.ID, owner, in.ResourceID),
+		Deferred:   seed.Deferred,
+	})
 }
 func demoStep(ctx context.Context, in OperationInput, pending, done string) (Result, error) {
 	if err := ctx.Err(); err != nil {

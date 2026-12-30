@@ -6,12 +6,14 @@
   {{if .Failure}}<p class="alert alert-error" role="alert">{{.Failure}}</p>{{end}}
   <div class="bg-base-100 rounded-box shadow-sm p-5 space-y-3">
     <h2 class="text-xl font-semibold">New provisioner</h2>
+    {{range .Types}}{{if eq .Type "kubernetes-local"}}<p class="text-sm">Choose <strong>kubernetes-local</strong> with <code>{}</code> to use this cluster and the MCM API service account.</p>{{end}}{{end}}
+    <p class="text-sm">For an external Kubernetes cluster, supply an HTTPS server, bearer token and optional PEM certificateAuthority. The configuration is write-only. Changing the server requires a new provisioner.</p>
     <form method="post" action="/provisioners" class="flex flex-wrap gap-3 items-end">
       <label>Name<input name="name" required maxlength="128" class="input input-bordered block"></label>
       <label>Type<select name="type" class="select select-bordered block" required>
         {{range .Types}}{{if ne .Type "null"}}<option>{{.Type}}</option>{{end}}{{end}}
       </select></label>
-      <label>Configuration (JSON)<textarea name="spec" class="textarea textarea-bordered font-mono block" required>{}</textarea></label>
+      <label>Configuration (JSON)<textarea autocomplete="off" spellcheck="false" name="spec" class="textarea textarea-bordered font-mono block" required>{}</textarea></label>
       <button class="btn btn-primary">Create</button>
     </form>
     {{range .Types}}{{if ne .Type "null"}}<details><summary class="cursor-pointer">{{.Type}} configuration schema</summary>
@@ -27,7 +29,7 @@
     {{else}}
     <form method="post" action="/provisioners/{{.ID}}/update" class="flex flex-wrap items-end gap-3">
       <label>Name<input class="input input-bordered block" required maxlength="128" name="name" value="{{.Name}}"></label>
-      <label>Configuration (JSON)<textarea name="spec" class="textarea textarea-bordered block font-mono" placeholder="Leave blank to keep existing">{{if .Spec}}{{printf "%s" .Spec}}{{end}}</textarea></label>
+      <label>Configuration (JSON)<textarea autocomplete="off" spellcheck="false" name="spec" class="textarea textarea-bordered block font-mono" placeholder="Leave blank to keep existing">{{if .Spec}}{{printf "%s" .Spec}}{{end}}</textarea></label>
       <button class="btn">Save changes</button>
     </form>
     <details><summary class="btn btn-sm btn-outline btn-error">Remove</summary>

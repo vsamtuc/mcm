@@ -101,20 +101,25 @@ func TestTeamWorkflow(t *testing.T) {
 	for _, sub := range []string{"alice", "bob", "carol"} {
 		request(sub, "PUT", "/api/me/courses/1", "", 204)
 	}
-	request("alice", "POST", ui, "action=create&name=Alpha", 303)
-	if strings.Contains(request("alice", "GET", ui, "", 200, "Invite student", "Leave team", "Alpha", "Student username"), "carol") {
+	request("alice", "POST", api, `{"action":"create","name":"Red Team"}`, 400, "lowercase")
+	request("alice", "POST", ui, "action=create&name=alpha", 303)
+	request("prof", "POST", api, `{"action":"rename","team_id":1,"name":"bad-"}`, 400, "lowercase")
+	if strings.Contains(request(
+		"alice", "GET", ui, "", 200,
+		"Invite student", "Leave team", "alpha", "Student username",
+	), "carol") {
 		t.Fatal("student can see other roster names")
 	}
 	request("alice", "POST", ui, "action=invite&team_id=1&username=unknown", 200, "enrolled in this course")
 	request("prof", "GET", ui, "", 200, `<option value="bob">`)
-	request("alice", "POST", api, `{"action":"create","name":"Beta"}`, 409)
+	request("alice", "POST", api, `{"action":"create","name":"beta"}`, 409)
 	request("alice", "POST", api, `{"action":"invite","team_id":1,"student_id":42}`, 409)
 	request("alice", "POST", ui, "action=invite&team_id=1&username=bob", 303)
 	request("alice", "GET", ui, "", 200, "Cancel invitation")
 	request("alice", "POST", ui, "action=cancel&team_id=1&student_id=2", 303)
 	request("bob", "POST", api, `{"action":"accept","team_id":1}`, 403)
 	request("alice", "POST", ui, "action=invite&team_id=1&username=bob", 303)
-	request("bob", "GET", ui, "", 200, "Accept", "Decline", "Alpha")
+	request("bob", "GET", ui, "", 200, "Accept", "Decline", "alpha")
 	request("carol", "GET", api, "", 200, "[]")
 	request("carol", "POST", api, `{"action":"accept","team_id":1,"student_id":2}`, 403)
 	request("bob", "POST", ui, "action=decline&team_id=1", 303)
@@ -139,8 +144,8 @@ func TestTeamWorkflow(t *testing.T) {
 	request("admin", "POST", ui, "action=disband&team_id=1", 303)
 	request("prof", "GET", api, "", 200, "disbanded")
 	request("prof", "PUT", "/api/courses/1", `{"min_team_size":2,"team_formation_policy":"instructor"}`, 200)
-	request("alice", "POST", api, `{"action":"create","name":"Beta"}`, 403)
-	request("prof", "POST", ui, "action=create&name=Alpha", 303)
+	request("alice", "POST", api, `{"action":"create","name":"beta"}`, 403)
+	request("prof", "POST", ui, "action=create&name=alpha", 303)
 	request("prof", "POST", ui, "action=add&team_id=2&student_id=1", 303)
 	request("prof", "POST", api, `{"action":"finalize","team_id":2}`, 409)
 	request("prof", "POST", ui, "action=add&team_id=2&student_id=2", 303)
@@ -153,7 +158,7 @@ func TestTeamWorkflow(t *testing.T) {
 	request("prof", "POST", api, `{"action":"reopen","team_id":2}`, 400)
 	request("prof", "POST", ui, "action=disband&team_id=2", 303)
 	request("prof", "PUT", "/api/courses/1", `{"team_formation_policy":"student","add_drop_deadline":"2099-01-01T00:00:00Z"}`, 200)
-	request("alice", "POST", ui, "action=create&name=Alpha", 303)
+	request("alice", "POST", ui, "action=create&name=alpha", 303)
 	request("alice", "POST", api, `{"action":"ready","team_id":3}`, 409)
 	request("prof", "POST", ui, "action=add&team_id=3&student_id=2", 303)
 	request("alice", "POST", ui, "action=ready&team_id=3", 303)

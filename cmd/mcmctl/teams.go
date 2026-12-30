@@ -106,7 +106,7 @@ func printTeams(w io.Writer, teams []course.Team) {
 				fmt.Fprintln(w, "    Removal in progress")
 			}
 			for _, id := range rs.IDs {
-				fmt.Fprintf(w, "    Resource %d · %s\n", id, clean(rs.Phases[id]))
+				fmt.Fprintf(w, "    Resource %d · %s\t%s\n", id, clean(rs.Phases[id]), clean(rs.PublicNames[id]))
 			}
 		}
 	}

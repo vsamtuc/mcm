@@ -54,6 +54,7 @@ type TeamSet struct {
 
 // Grant is the public allocation view. Driver spec and status stay private.
 type Grant struct {
+	PublicName    string            `json:"public_name,omitempty"`
 	HasSecrets    bool              `json:"has_secrets,omitempty"`
 	CreatedAt     time.Time         `json:"created_at"`
 	Releasing     bool              `json:"releasing,omitempty"`

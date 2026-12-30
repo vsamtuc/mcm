@@ -23,7 +23,12 @@ type Registry struct {
 }
 
 func New(drivers ...Driver) (*Registry, error) {
-	return NewWithFactories([]ProvisionerFactory{NullFactory{}, DemoFactory{}}, drivers...)
+	return NewWithFactories([]ProvisionerFactory{
+		NullFactory{},
+		DemoFactory{},
+		KubernetesFactory{},
+		LocalKubernetesFactory{},
+	}, drivers...)
 }
 
 func NewWithFactories(factories []ProvisionerFactory, drivers ...Driver) (*Registry, error) {
@@ -106,9 +111,16 @@ func (r *Registry) Sync(ctx context.Context, store Catalog) error {
 	return nil
 }
 
-func (r *Registry) ValidateSet(ctx context.Context, d Driver, set resource.ResourceSet, p resource.ProvisionerRecord) error {
+func (r *Registry) ValidateSet(
+	ctx context.Context,
+	d Driver,
+	set resource.ResourceSet,
+	p resource.ProvisionerRecord,
+) error {
 	c := d.Class()
-	if !slices.Contains(c.OwnerTypes, set.OwnerType) || !slices.Contains(c.ProvisionerTypes, p.Type) || set.ProvisionerID != p.ID {
+	if !slices.Contains(c.OwnerTypes, set.OwnerType) ||
+		!slices.Contains(c.ProvisionerTypes, p.Type) ||
+		set.ProvisionerID != p.ID {
 		return resource.ErrConfiguration
 	}
 	for name, id := range set.Dependencies {
@@ -120,6 +132,9 @@ func (r *Registry) ValidateSet(ctx context.Context, d Driver, set resource.Resou
 		if dep.Required && set.Dependencies[name] == 0 {
 			return fmt.Errorf("%w: missing %s", resource.ErrDependency, name)
 		}
+	}
+	if !r.Provisioners.Available(p.Type) {
+		return resource.ErrUnavailable
 	}
 	if err := r.Provisioners.validate(p); err != nil {
 		return err
@@ -142,7 +157,14 @@ func (r *Registry) BuildSpec(ctx context.Context, d Driver, in SpecInput) (json.
 }
 
 // Invoke runs exactly one step. Waiting for the next step never holds the gate.
-func (r *Registry) Invoke(ctx context.Context, d Driver, p resource.ProvisionerRecord, item resource.Resource, deps map[string]resource.Resource, secrets json.RawMessage) (out Result, err error) {
+func (r *Registry) Invoke(
+	ctx context.Context,
+	d Driver,
+	p resource.ProvisionerRecord,
+	item resource.Resource,
+	deps map[string]resource.Resource,
+	secrets json.RawMessage,
+) (out Result, err error) {
 	c := d.Class()
 	if !slices.Contains(c.ProvisionerTypes, p.Type) {
 		return out, resource.ErrConfiguration
@@ -161,7 +183,9 @@ func (r *Registry) Invoke(ctx context.Context, d Driver, p resource.ProvisionerR
 		if e != nil {
 			return e
 		}
-		if out.RequeueAfter < 0 || (!out.Completed && out.RequeueAfter == 0) || (item.DesiredState == resource.Absent && out.Completed && out.RequeueAfter != 0) {
+		if out.RequeueAfter < 0 ||
+			(!out.Completed && out.RequeueAfter == 0) ||
+			(item.DesiredState == resource.Absent && out.Completed && out.RequeueAfter != 0) {
 			return fmt.Errorf("invalid driver requeue interval")
 		}
 		v := r.validators[key{c.Name, c.Version}]

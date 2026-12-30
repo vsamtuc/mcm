@@ -76,7 +76,7 @@ func (p *resourcePageData) filterRows(rows []grantRow) {
 			continue
 		}
 		if search != "" {
-			text := fmt.Sprintf("#%d %s %s %s", row.ID, row.Class, row.Owner, row.Team)
+			text := fmt.Sprintf("#%d %s %s %s %s", row.ID, row.Class, row.Owner, row.Team, row.PublicName)
 			if !strings.Contains(strings.ToLower(text), search) {
 				continue
 			}

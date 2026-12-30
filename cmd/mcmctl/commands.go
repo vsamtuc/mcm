@@ -398,9 +398,12 @@ func (c *cli) print(value any) error {
 	case *resource.Grant:
 		fmt.Fprintf(w, "Resource %d · %s\n", v.ID, v.Phase)
 	case *[]resource.Grant:
-		fmt.Fprintln(w, "ID\tSET\tOWNER\tOWNER ID\tTEAM ID\tPHASE\tDEPENDENCIES")
+		fmt.Fprintln(w, "ID\tSET\tOWNER\tOWNER ID\tTEAM ID\tPHASE\tNAME\tDEPENDENCIES")
 		for _, g := range *v {
-			fmt.Fprintf(w, "%d\t%d\t%s\t%d\t%d\t%s\t%v\n", g.ID, g.SetID, g.OwnerType, g.OwnerID, g.TeamID, g.Phase, formatBindings(g.Dependencies))
+			fmt.Fprintf(w, "%d\t%d\t%s\t%d\t%d\t%s\t%s\t%v\n",
+				g.ID, g.SetID, g.OwnerType, g.OwnerID, g.TeamID,
+				g.Phase, clean(g.PublicName), formatBindings(g.Dependencies),
+			)
 		}
 	case *resourceSetID:
 		fmt.Fprintf(w, "Created resource set %d\n", v.ID)

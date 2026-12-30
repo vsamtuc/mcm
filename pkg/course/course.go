@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/vsamtuc/mcm/pkg/naming"
 )
 
 // Course represents a course offering students can enroll in.
@@ -130,9 +132,12 @@ var (
 	ErrDeadlineRequired = errors.New("add/drop deadline is required")
 	ErrEnrollmentClosed = errors.New("enrollment and withdrawal are closed")
 	ErrDuplicateCode    = errors.New("course code already exists")
-	errEmptyCode        = errors.New("course code cannot be empty")
-	errEmptyTitle       = errors.New("course title cannot be empty")
-	errEmptyTerm        = errors.New("course term cannot be empty")
+	errInvalidCode      = errors.New(
+		"course code must be 1–16 ASCII letters, digits or hyphens, " +
+			"starting with a letter and ending with a letter or digit",
+	)
+	errEmptyTitle = errors.New("course title cannot be empty")
+	errEmptyTerm  = errors.New("course term cannot be empty")
 	// ErrNotFound indicates the requested course does not exist.
 	ErrNotFound = errors.New("course not found")
 	// ErrUnauthenticated indicates no user was provided in context.
@@ -155,8 +160,8 @@ func ValidateCreate(input CreateCourseInput) error {
 	if input.AddDropDeadline.IsZero() {
 		return ErrDeadlineRequired
 	}
-	if strings.TrimSpace(input.Code) == "" {
-		return errEmptyCode
+	if !naming.ValidCourseCode(input.Code) {
+		return errInvalidCode
 	}
 	if strings.TrimSpace(input.Title) == "" {
 		return errEmptyTitle
@@ -184,8 +189,8 @@ func ValidateUpdate(input UpdateCourseInput) error {
 	if input.MinTeamSize == nil && input.TeamPolicy == "" && input.TeamLockDate == nil && !input.ClearTeamLock && input.MaxTeamSize == nil && input.Active == nil && input.AddDropDeadline == nil && input.Code == nil && input.Title == nil && input.Term == nil && input.Instructors == nil {
 		return errors.New("no fields provided for update")
 	}
-	if input.Code != nil && strings.TrimSpace(*input.Code) == "" {
-		return errEmptyCode
+	if input.Code != nil && !naming.ValidCourseCode(*input.Code) {
+		return errInvalidCode
 	}
 	if input.Title != nil && strings.TrimSpace(*input.Title) == "" {
 		return errEmptyTitle

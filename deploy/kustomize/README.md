@@ -281,3 +281,36 @@ PostgreSQL backups contain ciphertext. Back up OpenBao storage and protect
 its unseal or recovery material separately. Retain all key versions needed
 by live rows and retained backups. Test a restore before retiring keys.
 Never connect a persistent MCM database to an ephemeral development key.
+
+## Local Kubernetes provisioner
+
+The API pod receives a projected service account token for the Kubernetes
+API and the namespace's `kube-root-ca.crt`. Both standard overlays leave
+automatic token mounting disabled. The Kubernetes projection is independent
+of the token intended for OpenBao. The local factory requires the in-cluster
+API address, token and CA. It never uses a workstation kubeconfig.
+
+On a dedicated Minikube cluster, an operator can opt into namespace
+management with the separate RBAC Kustomization.
+
+```sh
+kubectl --context=mcm apply -k deploy/kustomize/local-namespace-access
+kubectl --context=mcm auth can-i create namespaces --as=system:serviceaccount:mcm:mcm-api
+```
+
+This grants **cluster-wide** get, create and delete access to namespaces
+to `mcm:mcm-api`. Neither standard overlay grants these privileges. The
+driver checks ownership, but Kubernetes RBAC does not restrict this identity
+to MCM-created namespaces. Use admission controls or a dedicated target
+cluster if this scope is inappropriate.
+
+In **Provisioners**, create a `kubernetes-local` target with configuration
+`{}`. The health check verifies API connectivity. The separate RBAC check
+above verifies authorization for namespace creation. All local targets use
+the same service account. Before withdrawing access or moving the deployment
+to a different cluster, release the grants and wait for deletion to finish.
+Then remove the binding and role if no longer needed.
+
+```sh
+kubectl --context=mcm delete -k deploy/kustomize/local-namespace-access
+```

@@ -43,7 +43,7 @@ func (s *Service) CourseProvisioners(ctx context.Context, cid, classID int64) ([
 	class := d.Class()
 	out := []resource.ProvisionerInfo{}
 	for _, p := range all {
-		if slices.Contains(class.ProvisionerTypes, p.Type) {
+		if slices.Contains(class.ProvisionerTypes, p.Type) && s.drivers.Provisioners.Available(p.Type) {
 			out = append(out, p)
 		}
 	}
@@ -66,14 +66,14 @@ func (s *Service) Provisioner(ctx context.Context, id int64) (resource.Provision
 	return out, nil
 }
 
-func (s *Service) validateProvisioner(p resource.ProvisionerRecord) error {
+func (s *Service) validateProvisioner(p resource.ProvisionerRecord, previous json.RawMessage) error {
 	if p.Type == resource.NullType {
 		return resource.ErrBuiltin
 	}
 	if s.drivers == nil || p.Name == "" || len(p.Name) > 128 || strings.ContainsFunc(p.Name, unicode.IsControl) {
 		return resource.ErrProvisionerInput
 	}
-	return s.drivers.Provisioners.ValidateSpec(p.Type, p.Spec)
+	return s.drivers.Provisioners.ValidateChange(p.Type, previous, p.Spec)
 }
 
 func (s *Service) CreateProvisioner(ctx context.Context, in resource.ProvisionerInput) (resource.ProvisionerInfo, error) {
@@ -84,7 +84,7 @@ func (s *Service) CreateProvisioner(ctx context.Context, in resource.Provisioner
 	if p.Spec == nil {
 		p.Spec = json.RawMessage("{}")
 	}
-	if err := s.validateProvisioner(p); err != nil {
+	if err := s.validateProvisioner(p, nil); err != nil {
 		return resource.ProvisionerInfo{}, err
 	}
 	p, err := s.protectProvisioner(ctx, p)
@@ -135,10 +135,11 @@ func (s *Service) UpdateProvisioner(ctx context.Context, id int64, in resource.P
 		if in.Name != "" {
 			p.Name = strings.TrimSpace(in.Name)
 		}
+		previous := p.Spec
 		if in.Spec != nil {
 			p.Spec = in.Spec
 		}
-		if err := s.validateProvisioner(p); err != nil {
+		if err := s.validateProvisioner(p, previous); err != nil {
 			return err
 		}
 		p, err := s.protectProvisioner(ctx, p)

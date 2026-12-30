@@ -200,7 +200,14 @@ func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resourc
 		return resource.Resource{}, err
 	}
 	set := resource.ResourceSet{CourseID: cid, ID: r.ResourceSetID}
-	err = tx.QueryRowContext(ctx, `SELECT spec,owner_type,expires_at,deleting,`+setBindings+` FROM resource_sets WHERE course_id=$1 AND id=$2 FOR SHARE`, cid, r.ResourceSetID).Scan(&set.Spec, &set.OwnerType, &set.ExpiresAt, &set.Deleting, bindings{&set.Dependencies})
+	err = tx.QueryRowContext(ctx,
+		`SELECT resource_class_id,spec,owner_type,expires_at,deleting,`+setBindings+
+			` FROM resource_sets WHERE course_id=$1 AND id=$2 FOR SHARE`,
+		cid, r.ResourceSetID,
+	).Scan(
+		&set.ResourceClassID, &set.Spec, &set.OwnerType, &set.ExpiresAt,
+		&set.Deleting, bindings{&set.Dependencies},
+	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.Resource{}, course.ErrForbidden
 	}
@@ -280,7 +287,11 @@ func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resourc
 		if err := rows.Err(); err != nil {
 			return resource.Resource{}, err
 		}
-		r.Spec, err = build(r.ID, c, info, student, deps)
+		taken, err := reservedNames(ctx, tx, set.ResourceClassID)
+		if err != nil {
+			return resource.Resource{}, err
+		}
+		r.Spec, err = build(r.ID, c, info, student, deps, taken)
 		if err != nil {
 			return resource.Resource{}, err
 		}
@@ -315,4 +326,33 @@ func checkTeamRelease(ctx context.Context, tx *sql.Tx, cid, tid int64) error {
 		return course.ErrTeamResources
 	}
 	return nil
+}
+
+// Different courses and provisioner records can target the same cluster.
+// Lock before taking the snapshot so concurrent grants see committed names.
+func reservedNames(ctx context.Context, tx *sql.Tx, classID int64) (map[string]bool, error) {
+	if _, err := tx.ExecContext(ctx,
+		`SELECT id FROM resource_classes WHERE id=$1 FOR NO KEY UPDATE`,
+		classID,
+	); err != nil {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT spec->>'name' FROM resources`+
+			` WHERE resource_class_id=$1 AND jsonb_typeof(spec->'name')='string'`,
+		classID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := make(map[string]bool)
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names[name] = true
+	}
+	return names, rows.Err()
 }

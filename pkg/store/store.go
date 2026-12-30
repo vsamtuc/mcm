@@ -47,4 +47,11 @@ type Store interface {
 
 // BuildGrantSpec runs after authorization and quota checks under the course
 // lock. It must not perform I/O or call the store.
-type BuildGrantSpec func(int64, course.Course, resource.TeamInfo, resource.StudentInfo, map[string]resource.Resource) (json.RawMessage, error)
+type BuildGrantSpec func(
+	int64,
+	course.Course,
+	resource.TeamInfo,
+	resource.StudentInfo,
+	map[string]resource.Resource,
+	map[string]bool,
+) (json.RawMessage, error)

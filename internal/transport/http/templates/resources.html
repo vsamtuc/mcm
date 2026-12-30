@@ -56,7 +56,7 @@
         <input type="hidden" name="sort" value="{{.Sort}}">
         <input type="hidden" name="dir" value="{{.Direction}}">
         <label class="text-sm grow">Search
-          <input class="input input-bordered input-sm w-full block mt-1" name="q" value="{{.Filter.Get "q"}}" placeholder="Username, team, class or #ID">
+          <input class="input input-bordered input-sm w-full block mt-1" name="q" value="{{.Filter.Get "q"}}" placeholder="Username, team, class, name or #ID">
         </label>
         <label class="text-sm">Owner
           <select class="select select-bordered select-sm block mt-1 !py-0 !leading-normal" name="owner">
@@ -93,7 +93,7 @@
         <tbody>
         {{range .Rows}}
           <tr class="hover" id="grant-{{.ID}}">
-            <td class="font-mono font-semibold">#{{.ID}}</td>
+            <td class="font-mono font-semibold">#{{.ID}}{{with .PublicName}}<div class="text-xs">{{.}}</div>{{end}}</td>
             <td>#{{.SetID}}<div class="text-xs opacity-70 whitespace-nowrap">{{.Class}}</div></td>
             <td><strong>{{.Owner}}</strong><div class="text-xs opacity-70">{{if eq .OwnerType "StudentInTeam"}}Membership{{else}}{{.OwnerType}}{{end}}</div></td>
             <td>{{if .Team}}{{.Team}} <span class="text-xs opacity-70">#{{.TeamID}}</span>{{else}}—{{end}}</td>
@@ -108,7 +108,7 @@
                 <summary class="btn btn-sm btn-outline btn-error">Release</summary>
                 <form method="post" class="space-y-2 py-2 min-w-40">
                   <input type="hidden" name="id" value="{{.ID}}">
-                  <p>Release #{{.ID}} for {{.Owner}}?{{if eq .OwnerType "Team"}} This affects the whole team.{{end}}</p>
+                  <p>Release #{{.ID}} for {{.Owner}}?{{if eq .Class "kubernetes-namespace v1"}} This permanently deletes the namespace and its contents.{{end}}{{if eq .OwnerType "Team"}} This affects the whole team.{{end}}</p>
                   {{if .HasDependents}}
                     <p>This also releases all direct and indirect dependents, including those hidden by filters.</p>
                     <button class="btn btn-sm btn-error" name="action" value="cascade">Release with dependents</button>

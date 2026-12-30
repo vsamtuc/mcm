@@ -94,7 +94,11 @@ func TestDemo(t *testing.T) {
 type invalidSecretDriver struct{ Demo }
 
 func (invalidSecretDriver) Apply(context.Context, OperationInput) (Result, error) {
-	return Result{Completed: true, Status: []byte(`{"phase":"Applied"}`), Secrets: []byte(`{"wrong":"sensitive-value"}`)}, nil
+	return Result{
+		Completed: true,
+		Status:    []byte(`{"phase":"Applied"}`),
+		Secrets:   []byte(`{"wrong":"sensitive-value"}`),
+	}, nil
 }
 
 func TestPrivateOutputValidation(t *testing.T) {
@@ -104,7 +108,14 @@ func TestPrivateOutputValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reg.Provisioners.Close()
-	_, err = reg.Invoke(t.Context(), d, resource.ProvisionerRecord{Type: resource.NullType, Spec: []byte("{}")}, resource.Resource{DesiredState: resource.Present}, nil, nil)
+	_, err = reg.Invoke(
+		t.Context(),
+		d,
+		resource.ProvisionerRecord{Type: resource.NullType, Spec: []byte("{}")},
+		resource.Resource{DesiredState: resource.Present},
+		nil,
+		nil,
+	)
 	if err != resource.ErrConfiguration {
 		t.Fatal("invalid secrets must produce a sanitized error")
 	}

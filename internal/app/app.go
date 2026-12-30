@@ -53,7 +53,7 @@ func (a *App) SetRoleDirectory(directory application.RoleDirectory) {
 func (a *App) Start(ctx context.Context) error {
 	a.log.Info("starting app", "devel_mode", a.devel)
 	a.schemaReady.Store(false)
-	registry, err := driver.New(driver.Demo{})
+	registry, err := driver.New(driver.Demo{}, driver.Namespace{})
 	if err != nil {
 		return err
 	}

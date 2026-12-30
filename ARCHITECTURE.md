@@ -183,8 +183,9 @@ The driver generates the resource's `spec`, a JSON object that MCM persists
 with the grant. The driver reports the outcome in a separate JSON
 `status` object.
 
-For example, a namespace set might supply `{"prefix":"cs101"}`. For team 17,
-the driver could generate `{"name":"cs101-team-17"}`, render a YAML manifest
+For example, a namespace set might supply `{"prefix":"lab1"}`. For team
+`dragons` in CS101, the driver can generate the name `cs101-lab1-t-dragons`,
+render a manifest
 from a template and apply it to the selected cluster. Once the object exists
 in the Kubernetes API, the driver can report `{"phase":"Applied"}`.
 Other drivers can use their provider's API directly.
@@ -443,7 +444,7 @@ The [demo driver](internal/driver/demo.go) simulates all three grant types with
 either Null or a demo provisioner. Managers configure sets and request release. Outstanding
 grants block disbandment and course deletion. MCM exposes the phase and
 allocation IDs separately from private driver data. The registry compiles
-the three JSON Schemas at startup and the API exposes them for inspection.
+the driver JSON Schemas at startup and the API exposes them for inspection.
 
 Set removal locks the course, checks the set IDs and total grant count
 confirmed by the manager in the UI, and closes the affected sets to new
@@ -455,7 +456,52 @@ Removing or replacing a member requests deletion of their membership
 grants in the membership transaction. Withdrawal also reclaims personal
 grants. Shared grants survive both events. Disbandment and course deletion
 require outstanding grants in their respective scopes to be released first.
-Real infrastructure drivers remain future work.
+
+### Kubernetes namespaces
+
+The [Kubernetes provisioner](internal/driver/kubernetes.go) accepts an HTTPS
+API server origin, a bearer token and an optional PEM trust bundle. It rejects
+redirects and keeps credentials out of grants. An update can replace the token
+and CA but cannot move the target to a different API origin. The operator is
+responsible for preserving cluster identity at that address.
+
+The [local factory](internal/driver/kubernetes_local.go) creates the same
+runtime client using Kubernetes service discovery, a mounted CA and a short-lived
+projected token. The API reads the token again on each request. The OpenBao
+identity has a different audience and mount. The local spec is always `{}`.
+No cluster credentials pass through the database or Transit. Outside Kubernetes
+the type and course choices disappear. Existing records remain manageable and
+fail health checks. Local targets always refer to the current hosting cluster.
+Complete cleanup before moving a deployment to another cluster.
+
+The [namespace driver](internal/driver/namespace.go) implements
+`kubernetes-namespace v1` for all three owner types. MCM supplies a fresh
+claim UUID to deterministic spec generation. The [shared naming package](pkg/naming)
+combines the lowercase course code, optional set prefix and owner components
+(`t-dragons`, `s-alice` or `t-dragons-s-alice`). Long labels retain owner
+markers and fit within 63 characters. External usernames and legacy names
+are normalized at allocation time. A name with no usable characters falls
+back to the owner type and numeric ID.
+
+Each grant keeps its original name through retries and renames. The store
+serializes name selection by resource class because multiple provisioners
+can point to one cluster. Persisted `spec.name` values remain reserved until
+the grant is deleted. The driver uses the first free suffix starting at
+`-2` when the plain name is taken. An unrelated object already in Kubernetes
+causes an ownership conflict.
+
+The full UUID is a namespace ownership label. MCM creates a v1 Namespace
+and recovers interrupted creates by checking the label on a subsequent GET.
+The first successful apply records the Kubernetes UID and reports Applied.
+Only the explicitly public status field `public_name` is projected into the
+inventory. There is no periodic workload monitoring.
+
+Deletion checks the label and any previously recorded UID, then submits
+UID and resourceVersion preconditions to prevent deleting a replacement.
+The worker polls until GET returns 404. Ownership mismatches fail closed
+and require operator investigation. Finalizers are never forcibly removed.
+Releasing a namespace deletes its contents. Access bindings for students
+and teams remain separate from namespace creation.
 
 ## Persistence and deployment
 

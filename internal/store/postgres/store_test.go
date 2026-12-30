@@ -204,7 +204,7 @@ func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
 	if err != nil || len(courses) != 1 || !courses[0].Active || !courses[0].CreatedAt.Equal(courses[0].UpdatedAt) {
 		t.Fatalf("courses %v, error %v", courses, err)
 	}
-	team, err := store.ApplyTeamChange(ctx, courses[0].ID, 0, course.TeamChange{Action: "create", Name: "Alpha"})
+	team, err := store.ApplyTeamChange(ctx, courses[0].ID, 0, course.TeamChange{Action: "create", Name: "alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -375,7 +375,7 @@ func TestConcurrentTeamInvitations(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	team, err := s.ApplyTeamChange(ctx, c.ID, 1, course.TeamChange{Action: "create", Name: "Alpha"})
+	team, err := s.ApplyTeamChange(ctx, c.ID, 1, course.TeamChange{Action: "create", Name: "alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +436,7 @@ func TestTeamLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	team, err := s.ApplyTeamChange(ctx, c.ID, 1, course.TeamChange{Action: "create", Name: "A"})
+	team, err := s.ApplyTeamChange(ctx, c.ID, 1, course.TeamChange{Action: "create", Name: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +472,14 @@ func TestTeamLifecycle(t *testing.T) {
 	if rs, err := s.ListResourcesBySet(ctx, set.ID); err != nil || len(rs) != 0 {
 		t.Fatal("automatic allocation")
 	}
-	build := func(_ int64, _ course.Course, info resource.TeamInfo, _ resource.StudentInfo, _ map[string]resource.Resource) (json.RawMessage, error) {
+	build := func(
+		_ int64,
+		_ course.Course,
+		info resource.TeamInfo,
+		_ resource.StudentInfo,
+		_ map[string]resource.Resource,
+		_ map[string]bool,
+	) (json.RawMessage, error) {
 		want := []resource.StudentInfo{{ID: 1, Username: "00000000-0000-0000-0000-000000000001"}, {ID: 2, Username: "00000000-0000-0000-0000-000000000002"}}
 		if !slices.Equal(info.Members, want) {
 			t.Errorf("member snapshot = %+v, want %+v", info.Members, want)
@@ -509,7 +516,7 @@ func TestTeamLifecycle(t *testing.T) {
 	if ids, err := s.StudentTeamIDs(ctx, c.ID, 1); err != nil || len(ids) > 0 {
 		t.Fatal("stale membership")
 	}
-	replacement, err := s.ApplyTeamChange(ctx, c.ID, 1, course.TeamChange{Action: "create", Name: "A"})
+	replacement, err := s.ApplyTeamChange(ctx, c.ID, 1, course.TeamChange{Action: "create", Name: "a"})
 	if err != nil || replacement.ID == team.ID {
 		t.Fatalf("replacement: %+v %v", replacement, err)
 	}
@@ -596,7 +603,7 @@ func TestProvisionerWorkAcrossReplicas(t *testing.T) {
 	if err = svc.SetMyEnrollment(alice, c.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	team, err := svc.CreateTeam(alice, course.CreateTeamInput{CourseID: c.ID, Name: "Alpha"})
+	team, err := svc.CreateTeam(alice, course.CreateTeamInput{CourseID: c.ID, Name: "alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}

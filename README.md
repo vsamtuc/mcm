@@ -107,9 +107,8 @@ withdraw unilaterally from a course while in a pending, finalized or
 instructor-managed team. A permitted withdrawal clears active membership.
 
 Finalization creates no resources. Members explicitly acquire resources
-from configured team sets. The current implementation records allocations
-in MCM. Infrastructure drivers and external permission updates are future
-work. Managers must release all team resources before disbandment or
+from configured team sets. MCM manages Kubernetes namespaces and simulated grants.
+External permission updates remain separate. Managers must release all team resources before disbandment or
 course deletion. Disbandment retains history and frees the students and
 name for a new team with a new ID and its own allocations.
 
@@ -132,6 +131,32 @@ An omitted spec on update preserves the existing configuration. Type is
 immutable. Changes affect all sets sharing the provisioner on their next
 operation. A busy target, duplicate name or attempt to remove a referenced
 target returns HTTP 409. Wait for set cleanup to finish before removal.
+
+### Kubernetes namespaces
+
+On Kubernetes an MCM admin can use `kubernetes-local` with `{}` to target the
+hosting cluster using the API pod identity. See [local cluster permissions](deploy/kustomize/README.md#local-kubernetes-provisioner).
+
+With [OpenBao Transit](deploy/kustomize/README.md#openbao-transit) enabled,
+an MCM admin can register a Kubernetes API endpoint using **Provisioners**
+or [mcmctl](cmd/mcmctl/README.md#kubernetes-namespaces). The configuration
+is write-only. No additional Secret or permissions in the MCM hosting
+cluster are required to register a target.
+
+Course managers select `kubernetes-namespace v1`, the target cluster and
+an owner type. A set accepts an optional prefix and per-owner limit.
+For course `CS101`, team `dragons` and student `alice`, the three owner types
+produce `cs101-t-dragons`, `cs101-s-alice` and `cs101-t-dragons-s-alice`.
+A prefix such as `lab1` goes immediately after the course code. Additional
+grants with the same name get `-2`, `-3` and so on. Renaming a course or
+team affects future grants only. Keycloak usernames remain unchanged.
+
+MCM shows the namespace name once the manifest is applied. The namespace
+alone grants no Kubernetes permissions to the owner.
+
+**Release deletes the namespace and its contents**, including workloads
+created outside MCM. This also applies to expiration and other automatic
+cleanup. Use a dedicated teaching cluster and appropriately scoped credentials.
 
 ### Resource sets and dependencies
 

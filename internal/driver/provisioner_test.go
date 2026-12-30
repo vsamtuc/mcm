@@ -170,7 +170,12 @@ func TestProvisionerFactoryRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := pool.Health(t.Context(), resource.ProvisionerRecord{ID: 1, Name: "demo", Type: "demo", Spec: []byte("{}")}); err != nil {
+	if err := pool.Health(t.Context(), resource.ProvisionerRecord{
+		ID:   1,
+		Name: "demo",
+		Type: "demo",
+		Spec: []byte("{}"),
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.Close(); err != nil {

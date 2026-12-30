@@ -139,7 +139,10 @@ func registerProvisionerRoutes(mux *http.ServeMux, h *coursePageHandler) {
 
 func provisionerStatus(err error) (int, string) {
 	switch {
-	case errors.Is(err, resource.ErrBuiltin), errors.Is(err, resource.ErrDuplicateName), errors.Is(err, resource.ErrInUse), errors.Is(err, resource.ErrBusy):
+	case errors.Is(err, resource.ErrBuiltin),
+		errors.Is(err, resource.ErrDuplicateName),
+		errors.Is(err, resource.ErrInUse),
+		errors.Is(err, resource.ErrBusy):
 		return 409, err.Error()
 	case errors.Is(err, resource.ErrProvisionerInput):
 		return 400, resource.ErrProvisionerInput.Error()
@@ -149,7 +152,9 @@ func provisionerStatus(err error) (int, string) {
 		return 401, course.ErrUnauthenticated.Error()
 	case errors.Is(err, resource.ErrNotFound), errors.Is(err, course.ErrNotFound):
 		return 404, "not found"
-	case errors.Is(err, resource.ErrUnhealthy), errors.Is(err, resource.ErrUnavailable):
+	case errors.Is(err, resource.ErrSecretsUnavailable),
+		errors.Is(err, resource.ErrUnhealthy),
+		errors.Is(err, resource.ErrUnavailable):
 		return 503, err.Error()
 	}
 	return 500, "provisioner operation failed"

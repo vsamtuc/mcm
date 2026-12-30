@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/vsamtuc/mcm/pkg/naming"
 )
 
 const (
@@ -16,6 +18,7 @@ const (
 
 // TeamResource exposes only identifiers and the class name, never driver credentials.
 type TeamResource struct {
+	PublicNames   map[int64]string           `json:"public_names,omitempty"`
 	HasSecrets    map[int64]bool             `json:"has_secrets,omitempty"`
 	ExpiresAt     *time.Time                 `json:"expires_at,omitempty"`
 	Dependencies  map[string]int64           `json:"dependencies,omitempty"`
@@ -67,19 +70,23 @@ type TeamChange struct {
 }
 
 var (
-	ErrTeamResources  = errors.New("release team resources before disbanding a team or deleting its course")
-	ErrTeamState      = errors.New("action unavailable in the current team state")
-	ErrFinalizedOnly  = errors.New("only finalized teams can acquire resources")
-	ErrTeamRange      = errors.New("team membership must be within the course size range")
-	ErrTeamWithdrawal = errors.New("ask the course manager to change this team membership before withdrawal")
-	ErrTeamLocked     = errors.New("student team changes are closed")
-	ErrTeamFull       = errors.New("team is full")
-	ErrTeamTaken      = errors.New("student already belongs to a team in this course")
-	ErrTeamName       = errors.New("team name already exists in this course")
-	ErrInvited        = errors.New("student already invited")
-	ErrNotEnrolled    = errors.New("student must be enrolled in this course")
-	ErrTeamMissing    = errors.New("team not found")
-	ErrTeamInput      = errors.New("invalid team action or arguments")
+	ErrTeamResources   = errors.New("release team resources before disbanding a team or deleting its course")
+	ErrTeamState       = errors.New("action unavailable in the current team state")
+	ErrFinalizedOnly   = errors.New("only finalized teams can acquire resources")
+	ErrTeamRange       = errors.New("team membership must be within the course size range")
+	ErrTeamWithdrawal  = errors.New("ask the course manager to change this team membership before withdrawal")
+	ErrTeamLocked      = errors.New("student team changes are closed")
+	ErrTeamFull        = errors.New("team is full")
+	ErrTeamTaken       = errors.New("student already belongs to a team in this course")
+	ErrInvalidTeamName = errors.New(
+		"team name must be 1–63 lowercase ASCII letters, digits or hyphens, " +
+			"starting with a letter and ending with a letter or digit",
+	)
+	ErrTeamName    = errors.New("team name already exists in this course")
+	ErrInvited     = errors.New("student already invited")
+	ErrNotEnrolled = errors.New("student must be enrolled in this course")
+	ErrTeamMissing = errors.New("team not found")
+	ErrTeamInput   = errors.New("invalid team action or arguments")
 )
 
 func (t Team) IsReady(id int64) bool { return slices.Contains(t.Ready, id) }
@@ -138,7 +145,10 @@ func (m TeamChange) Transition(c Course, teams []Team, actor int64, enrolled map
 		if m.Action == "rename" && actor != 0 {
 			return t, ErrForbidden
 		}
-		if strings.TrimSpace(m.Name) == "" || m.Action == "create" && m.TeamID != 0 {
+		if !naming.ValidLabel(m.Name) {
+			return t, ErrInvalidTeamName
+		}
+		if m.Action == "create" && m.TeamID != 0 {
 			return t, ErrTeamInput
 		}
 		for _, other := range teams {

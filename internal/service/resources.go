@@ -330,7 +330,12 @@ func (s *Service) ListResourceClasses(ctx context.Context) ([]resource.ResourceC
 	for _, class := range all {
 		if d, ok := s.drivers.Lookup(class); ok {
 			class.OwnerTypes = d.Class().OwnerTypes
-			class.ProvisionerTypes = d.Class().ProvisionerTypes
+			class.ProvisionerTypes = nil
+			for _, typ := range d.Class().ProvisionerTypes {
+				if s.drivers.Provisioners.Available(typ) {
+					class.ProvisionerTypes = append(class.ProvisionerTypes, typ)
+				}
+			}
 			class.Dependencies = d.Class().Dependencies
 			supported = append(supported, class)
 		}

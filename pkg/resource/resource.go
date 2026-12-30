@@ -117,3 +117,15 @@ type Schemas struct {
 	ResourceStatus  json.RawMessage `json:"resource_status"`
 	ResourceSecrets json.RawMessage `json:"resource_secrets,omitempty"`
 }
+
+// PublicName is the one explicitly public display field in driver status.
+// Never project the whole status or spec into the grant inventory.
+func (r Resource) PublicName() string {
+	var status struct {
+		Name string `json:"public_name"`
+	}
+	if json.Unmarshal(r.Status, &status) != nil {
+		return ""
+	}
+	return status.Name
+}

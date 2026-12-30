@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/vsamtuc/mcm/internal/driver"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/resource"
@@ -32,6 +33,10 @@ func grantPurpose(r resource.Resource) string {
 }
 
 func (s *Service) protectProvisioner(ctx context.Context, p resource.ProvisionerRecord) (resource.ProvisionerRecord, error) {
+	// The local target accepts only {}. Its rotating token never leaves the pod.
+	if p.Type == driver.LocalKubernetesType {
+		return p, nil
+	}
 	if s.vault == nil {
 		if p.Type == "demo" {
 			return p, nil
@@ -48,7 +53,7 @@ func (s *Service) protectProvisioner(ctx context.Context, p resource.Provisioner
 
 func (s *Service) loadProvisioner(ctx context.Context, id int64) (resource.ProvisionerRecord, error) {
 	p, err := s.store.GetProvisioner(ctx, id)
-	if err != nil || p.Type == resource.NullType {
+	if err != nil || p.Type == resource.NullType || p.Type == driver.LocalKubernetesType {
 		return p, err
 	}
 	var spec protectedSpec

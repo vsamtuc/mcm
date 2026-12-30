@@ -110,12 +110,16 @@ mcmctl withdraw 1
 
 ## Teams
 
+Course codes accept 1–16 ASCII letters, digits and internal hyphens.
+Team names accept 1–63 lowercase ASCII letters, digits and internal hyphens.
+Both must start with a letter. These rules apply to creation and renaming.
+
 Use the numeric course, team and MCM student IDs. For example, an enrolled
 student on course 1 creates a team, then uses its returned ID (3 here) to
 invite a classmate whose dashboard shows student ID 17.
 
 ```sh
-mcmctl team create 1 "Red Team"
+mcmctl team create 1 red-team
 mcmctl team invite 1 3 17
 ```
 
@@ -143,7 +147,7 @@ mcmctl course update 1 --team-policy approval --min-team-size 2 --max-team-size 
 mcmctl roster list 1 --unassigned
 mcmctl team list 1 --status pending
 mcmctl team get 1 3
-mcmctl team rename 1 3 "Blue Team"
+mcmctl team rename 1 3 blue-team
 mcmctl team add 1 3 21
 mcmctl team remove 1 3 21
 mcmctl team replace 1 3 17 21
@@ -337,3 +341,65 @@ Keep this output out of logs and shared terminals. The UI offers **Reveal
 credentials**. The eligible owner, current members of an owning team,
 primary course instructors and MCM admins may reveal credentials.
 An individual membership grant is private from other students.
+
+### Kubernetes namespaces
+
+An MCM admin can register the cluster hosting MCM with an empty spec.
+The type appears only when the server has an in-cluster identity. Use
+`mcmctl provisioner list` to find the assigned ID.
+
+```sh
+mcmctl provisioner create kubernetes-local teaching
+```
+
+All local targets use the same API pod identity. The deployment operator
+must [enable namespace permissions](../../deploy/kustomize/README.md#local-kubernetes-provisioner)
+once per cluster. No kubeconfig, token or OpenBao setup is required for the
+local provisioner. The normal namespace class and resource commands apply.
+
+For a separate Kubernetes cluster, use HTTPS for the MCM API and
+enable [Transit](../../deploy/kustomize/README.md#openbao-transit). Store the
+following JSON in a private file outside the repository. Supply a real
+target address and bearer token. For a private CA, add `certificateAuthority`
+containing the PEM bundle as a JSON string.
+
+```json
+{
+  "server": "https://api.teaching.example.edu:6443",
+  "token": "<target service account token>"
+}
+```
+
+The target identity needs `get`, `create` and `delete` on core `namespaces`.
+Those permissions can affect the whole cluster. Use a dedicated teaching
+cluster or admission controls to enforce isolation. The health check calls
+`GET /version` and verifies connectivity. It does not verify authorization
+for namespace operations. Rotate expiring tokens with a complete replacement
+spec at the same server. Use `--spec -` to read JSON from standard input.
+
+```sh
+mcmctl provisioner create kubernetes teaching --spec /secure/cluster.json
+mcmctl provisioner health 2
+mcmctl provisioner update 2 --spec /secure/rotated-cluster.json
+```
+
+Replace the example IDs with the IDs returned by your deployment. A
+course manager can offer one namespace per finalized team in course 3.
+
+```sh
+mcmctl resource classes
+mcmctl resource provisioners 3 2
+echo '{"prefix":"lab"}' | mcmctl resource create-set 3 2 --provisioner 2 --owner team --spec -
+```
+
+Prefixes start with a lowercase letter and allow lowercase letters and digits
+up to 12 characters. A member can acquire set 7 and check the assigned name.
+
+```sh
+mcmctl resource acquire 3 7
+mcmctl resource grants 3
+```
+
+The grant creates a namespace. Student Kubernetes authentication and role
+bindings are separate. Releasing or expiring the grant permanently deletes
+the namespace and its contents.

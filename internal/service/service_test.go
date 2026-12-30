@@ -293,7 +293,7 @@ func TestCourseManagementScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	team, err := svc.CreateTeam(primary, course.CreateTeamInput{CourseID: c.ID, Name: "Alpha"})
+	team, err := svc.CreateTeam(primary, course.CreateTeamInput{CourseID: c.ID, Name: "alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +317,8 @@ func TestCourseManagementScope(t *testing.T) {
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("deactivate: %v", err)
 			}
-			_, err = svc.UpdateTeam(ctx, team.ID, course.UpdateTeamInput{Name: &title})
+			teamName := "updated"
+			_, err = svc.UpdateTeam(ctx, team.ID, course.UpdateTeamInput{Name: &teamName})
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("team: %v", err)
 			}
@@ -353,7 +354,7 @@ func TestResourceOwnerScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	team, err := svc.CreateTeam(ctx, course.CreateTeamInput{CourseID: c.ID, Name: "A"})
+	team, err := svc.CreateTeam(ctx, course.CreateTeamInput{CourseID: c.ID, Name: "a"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -490,7 +491,7 @@ func TestDriverFailureRetainsOwnership(t *testing.T) {
 	if err = svc.SetMyEnrollment(alice, c.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	team, err := svc.CreateTeam(alice, course.CreateTeamInput{CourseID: c.ID, Name: "Alpha"})
+	team, err := svc.CreateTeam(alice, course.CreateTeamInput{CourseID: c.ID, Name: "alpha"})
 	if err != nil {
 		t.Fatal(err)
 	}

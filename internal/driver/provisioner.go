@@ -77,14 +77,21 @@ func NewProvisioners(factories ...ProvisionerFactory) (*Provisioners, error) {
 func (p *Provisioners) validate(record resource.ProvisionerRecord) error {
 	entry, ok := p.factories[record.Type]
 	// Schema errors may contain submitted credentials.
-	if !ok || record.ID < 0 || (record.ID == 0) != (record.Type == resource.NullType) || check(entry.schema, record.Spec) != nil {
+	if !ok ||
+		record.ID < 0 ||
+		(record.ID == 0) != (record.Type == resource.NullType) ||
+		check(entry.schema, record.Spec) != nil {
 		return resource.ErrConfiguration
 	}
 	return nil
 }
 
 // With lends one instance for the callback. Do not retain it after return.
-func (p *Provisioners) With(ctx context.Context, record resource.ProvisionerRecord, fn func(Provisioner) error) error {
+func (p *Provisioners) With(
+	ctx context.Context,
+	record resource.ProvisionerRecord,
+	fn func(Provisioner) error,
+) error {
 	if err := p.validate(record); err != nil {
 		return err
 	}
@@ -127,7 +134,10 @@ func (p *Provisioners) With(ctx context.Context, record resource.ProvisionerReco
 		if err != nil {
 			return err
 		}
-		if instance == nil || instance.ID() != record.ID || instance.Type() != record.Type || instance.Name() != record.Name {
+		if instance == nil ||
+			instance.ID() != record.ID ||
+			instance.Type() != record.Type ||
+			instance.Name() != record.Name {
 			return errors.Join(resource.ErrConfiguration, closeInstance(instance))
 		}
 		s.record, s.instance = record, instance
@@ -172,10 +182,26 @@ func (p *Provisioners) Close() error {
 	return p.closeErr
 }
 
+// Available checks runtime prerequisites without contacting a provisioner.
+// Retain factories for persisted records even when their environment is absent.
+func (p *Provisioners) Available(typ string) bool {
+	entry, ok := p.factories[typ]
+	if !ok {
+		return false
+	}
+	if f, ok := entry.factory.(interface{ Available() bool }); ok {
+		return f.Available()
+	}
+	return true
+}
+
 // Types lists registered configuration contracts in stable order.
 func (p *Provisioners) Types() []resource.ProvisionerType {
 	out := make([]resource.ProvisionerType, 0, len(p.factories))
 	for typ, e := range p.factories {
+		if !p.Available(typ) {
+			continue
+		}
 		out = append(out, resource.ProvisionerType{Type: typ, Schema: e.factory.Schema()})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Type < out[j].Type })
@@ -183,9 +209,21 @@ func (p *Provisioners) Types() []resource.ProvisionerType {
 }
 
 func (p *Provisioners) ValidateSpec(typ string, spec json.RawMessage) error {
+	return p.ValidateChange(typ, nil, spec)
+}
+
+func (p *Provisioners) ValidateChange(typ string, previous, spec json.RawMessage) error {
 	entry, ok := p.factories[typ]
 	if !ok || check(entry.schema, spec) != nil {
 		return resource.ErrProvisionerInput
+	}
+	if previous == nil && !p.Available(typ) {
+		return resource.ErrUnavailable
+	}
+	if validator, ok := entry.factory.(interface {
+		ValidateConfig(json.RawMessage, json.RawMessage) error
+	}); ok {
+		return validator.ValidateConfig(previous, spec)
 	}
 	return nil
 }

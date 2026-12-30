@@ -20,6 +20,7 @@
     {{range .Personal}}
     <div class="space-y-2 border-t border-base-300 pt-3">
       <strong>Set #{{.ID}} · {{.Name}} · {{.OwnerType}}</strong>
+      {{if eq .Name "kubernetes-namespace"}}<p class="text-sm">Releasing a namespace permanently deletes its contents.</p>{{end}}
       {{range $name,$id := .Dependencies}}<span>{{$name}} · Set #{{$id}}</span>{{end}}
       {{if .ExpiresAt}}<span>{{if .Expired}}Expired{{else}}Expires{{end}} {{.ExpiresAt.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}</span>{{end}}
       {{if .Deleting}}<p>Removal in progress</p>
@@ -33,7 +34,7 @@
       {{$personal := .}}
       {{range .Grants}}
       <div class="flex flex-wrap gap-2 items-center">
-        Resource #{{.ID}} · {{.Phase}}
+        Resource #{{.ID}} · {{.Phase}} {{with .PublicName}}<code>{{.}}</code>{{end}}
         {{if .HasSecrets}}<form method="post" action="/courses/{{$.Course.ID}}/grants/{{.ID}}/secrets"><button class="btn btn-sm btn-outline">Reveal credentials</button></form>{{end}}
         {{if $.Staff}}· {{with index $.Names .OwnerID}}{{.}}{{else}}Student #{{.OwnerID}}{{end}}{{end}}
         {{if .TeamID}}· Team #{{.TeamID}}{{end}}
@@ -65,7 +66,7 @@
   {{end}}
   {{if or .Staff (and .Open (not .HasTeam))}}
     <form method="post" class="flex flex-wrap items-end gap-3">
-      <label>New team name<input class="input input-bordered block" name="name" required></label>
+      <label>New team name<input class="input input-bordered block" name="name" maxlength="63" pattern="[a-z]([a-z0-9\-]*[a-z0-9])?" title="Start with a lowercase letter. Use lowercase letters, digits and internal hyphens." required></label>
       <button class="btn btn-primary" name="action" value="create">Create team</button>
     </form>
   {{end}}
@@ -126,7 +127,7 @@
         {{if and $.Staff $current}}
           <form method="post" class="flex flex-wrap items-center gap-3">
             <input type="hidden" name="team_id" value="{{.ID}}">
-            <input class="input input-bordered" aria-label="Team name" name="name" value="{{.Name}}" required>
+            <input class="input input-bordered" aria-label="Team name" name="name" maxlength="63" pattern="[a-z]([a-z0-9\-]*[a-z0-9])?" title="Start with a lowercase letter. Use lowercase letters, digits and internal hyphens." value="{{.Name}}" required>
             <button class="btn" name="action" value="rename">Rename</button>
           </form>
           <form method="post" class="flex gap-2">
@@ -159,6 +160,7 @@
           {{range .Resources}}
             <div class="flex flex-wrap items-center gap-2">
               {{$set := .}}<span>{{.Name}} · Set #{{.SetID}} · {{len .IDs}}/{{.Limit}} allocated</span>
+              {{if eq .Name "kubernetes-namespace"}}<p class="text-sm">Releasing a namespace permanently deletes its contents.</p>{{end}}
               {{range $name,$id := .Dependencies}}<span>Requires {{$name}} · Set #{{$id}}</span>{{end}}
               {{if .ExpiresAt}}<span>{{if .Expired}}Expired{{else}}Expires{{end}} {{.ExpiresAt.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}</span>{{end}}
               {{if .Deleting}}<span>Removal in progress</span>
@@ -173,7 +175,7 @@
               {{range .IDs}}
                 {{if index $set.HasSecrets .}}<form method="post" action="/courses/{{$.Course.ID}}/grants/{{.}}/secrets"><button class="btn btn-sm btn-outline">Reveal credentials</button></form>{{end}}
                 <form method="post">
-                  Resource #{{.}} · {{index $set.Phases .}}
+                  Resource #{{.}} · {{index $set.Phases .}} {{with index $set.PublicNames .}}<code>{{.}}</code>{{end}}
                   {{range $name,$id := index $set.Bindings .}}<span>{{$name}} → #{{$id}}</span>{{end}}
                   {{if and (or $.Staff $.Student) (not $set.Deleting) (ne (index $set.Phases .) "deleting")}}
                     <input type="hidden" name="team_id" value="{{$team.ID}}">

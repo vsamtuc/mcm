@@ -35,6 +35,10 @@ func RequiresSecrets(d Driver, set resource.ResourceSet) bool {
 // SpecInput is a snapshot used once, before committing an allocation.
 // Only the applicable owner fields are populated.
 type SpecInput struct {
+	// ClaimID is a fresh UUID for external ownership, persisted by drivers that need it.
+	ClaimID string
+	// TakenNames contains persisted spec.name values for this class, including pending releases.
+	TakenNames map[string]bool
 	// Dependencies contains named grant snapshots, including spec and driver status.
 	Dependencies map[string]resource.Resource
 	Set          resource.ResourceSet

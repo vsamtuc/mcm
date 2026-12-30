@@ -3,6 +3,7 @@ package memory
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -172,9 +173,16 @@ func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resourc
 	if live, ok := rs.sets[set.ID]; !ok || live.Deleting {
 		return resource.Resource{}, resource.ErrSetDeleting
 	}
+	taken := make(map[string]bool)
 	var candidates []resource.Resource
 	for _, item := range rs.resources {
 		target := rs.sets[item.ResourceSetID]
+		if target.ResourceClassID == set.ResourceClassID {
+			var spec struct{ Name string }
+			if json.Unmarshal(item.Spec, &spec) == nil && spec.Name != "" {
+				taken[spec.Name] = true
+			}
+		}
 		owner, team := target.OwnerType.Scope(sid, t.ID)
 		if !target.Deleting && target.CourseID == cid && item.OwnerID == owner && item.TeamID == team {
 			candidates = append(candidates, item)
@@ -197,7 +205,11 @@ func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resourc
 			info.Members = append(info.Members, resource.StudentInfo{ID: memberID, Username: st.FullName})
 		}
 		slices.SortFunc(info.Members, func(a, b resource.StudentInfo) int { return cmp.Compare(a.ID, b.ID) })
-		r.Spec, err = build(r.ID, s.courses[cid], info, resource.StudentInfo{ID: sid, Username: s.students[sid].FullName}, deps)
+		r.Spec, err = build(
+			r.ID, s.courses[cid], info,
+			resource.StudentInfo{ID: sid, Username: s.students[sid].FullName},
+			deps, taken,
+		)
 		if err != nil {
 			return resource.Resource{}, err
 		}

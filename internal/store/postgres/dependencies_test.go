@@ -3,6 +3,7 @@ package postgres
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"testing"
@@ -42,7 +43,7 @@ func exerciseDependencies(t *testing.T, st interface {
 			t.Fatal(err)
 		}
 	}
-	reg, err := driver.New(driver.Demo{})
+	reg, err := driver.New(driver.Demo{}, driver.Namespace{})
 	check(err)
 	defer reg.Provisioners.Close()
 	check(reg.Sync(ctx, st))
@@ -144,7 +145,7 @@ func exerciseDependencies(t *testing.T, st interface {
 	if _, err = svc.AcquireGrant(alice, cid, pod); err == nil {
 		t.Fatal("membership grant without a team")
 	}
-	team, err := svc.CreateTeam(alice, course.CreateTeamInput{CourseID: cid, Name: "Alpha"})
+	team, err := svc.CreateTeam(alice, course.CreateTeamInput{CourseID: cid, Name: "alpha"})
 	check(err)
 	_, err = svc.TeamAddMember(admin, team.ID, 2)
 	check(err)
@@ -397,5 +398,46 @@ func exerciseDependencies(t *testing.T, st interface {
 	releaseErr := <-result
 	if !(acquireErr == nil && errors.Is(releaseErr, resource.ErrDependents) || errors.Is(acquireErr, resource.ErrPrerequisite) && releaseErr == nil) {
 		t.Fatalf("acquire %v, release %v", acquireErr, releaseErr)
+	}
+
+	// Namespace reservations span sets, including grants still being deleted.
+	{
+		target, err := svc.CreateProvisioner(admin, resource.ProvisionerInput{
+			Type: driver.KubernetesType,
+			Name: "cluster",
+			Spec: []byte(`{"server":"https://cluster.invalid","token":"fake"}`),
+		})
+		check(err)
+		create := func() int64 {
+			set, err := svc.CreateResourceSet(admin, cid, 2, target.ID, member, map[string]any{"limit": 3}, nil, nil)
+			check(err)
+			return set.ID
+		}
+		name := func(id int64) string {
+			var spec struct{ Name string }
+			check(json.Unmarshal(get(id).Spec, &spec))
+			return spec.Name
+		}
+		first, second := create(), create()
+		a := acquire(bob, first)
+		check(svc.ReleaseGrant(bob, cid, a.ID, false))
+		b := acquire(bob, second)
+		c := acquire(bob, second)
+		const base = "cs-t-alpha-s-student2"
+		if name(a.ID) != base || name(b.ID) != base+"-2" || name(c.ID) != base+"-3" {
+			t.Fatal(name(a.ID), name(b.ID), name(c.ID))
+		}
+		check(svc.ReleaseGrant(bob, cid, b.ID, false))
+		check(st.DeleteResource(ctx, b.ID))
+		d := acquire(bob, first)
+		if name(d.ID) != base+"-2" {
+			t.Fatal(name(d.ID))
+		}
+		renamed := "dragons"
+		_, err = svc.UpdateTeam(admin, team.ID, course.UpdateTeamInput{Name: &renamed})
+		check(err)
+		if name(d.ID) != base+"-2" || name(acquire(bob, second).ID) != "cs-t-dragons-s-student2" {
+			t.Fatal("rename changed existing grant or did not affect new grant")
+		}
 	}
 }

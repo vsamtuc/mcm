@@ -91,7 +91,7 @@ func (h *coursePageHandler) teamPage(w http.ResponseWriter, r *http.Request, cid
 			http.Redirect(w, r, fmt.Sprintf("/courses/%d/teams", cid), http.StatusSeeOther)
 			return
 		}
-		if !teamConflict(err) && !errors.Is(err, course.ErrTeamInput) {
+		if !teamConflict(err) && !errors.Is(err, course.ErrTeamInput) && !errors.Is(err, course.ErrInvalidTeamName) {
 			handleCourseError(w, err)
 			return
 		}
