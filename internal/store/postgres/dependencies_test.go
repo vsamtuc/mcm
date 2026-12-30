@@ -109,6 +109,16 @@ func exerciseDependencies(t *testing.T, st interface {
 	if err = st.UpdateResourceSet(ctx, original); !errors.Is(err, resource.ErrAmbiguous) {
 		t.Fatal("raised prerequisite limit", err)
 	}
+	_, err = svc.SetCourseInactive(admin, cid)
+	check(err)
+	if _, err = svc.AcquireGrant(alice, cid, account); !errors.Is(err, resource.ErrCourseInactive) {
+		t.Fatal("inactive course", err)
+	}
+	if _, err = svc.AcquireGrantForStudent(admin, cid, account, "student1"); !errors.Is(err, resource.ErrCourseInactive) {
+		t.Fatal("inactive delegated acquisition", err)
+	}
+	_, err = svc.SetCourseActive(admin, cid)
+	check(err)
 	a, err := svc.AcquireGrantForStudent(admin, cid, account, "student1")
 	check(err)
 	if a.OwnerID != 1 {
@@ -268,6 +278,62 @@ func exerciseDependencies(t *testing.T, st interface {
 	process(a.ID)
 	b := acquire(bob, account)
 	process(b.ID)
+	p = acquire(bob, pod)
+	process(p.ID)
+	l = acquire(bob, leaf)
+	process(l.ID)
+	// An inactive course keeps existing grants. The explicit bulk operation
+	// must include all owners and reject stale confirmations atomically.
+	other := newCourse("ISOLATED")
+	check(svc.SetMyEnrollment(bob, other, true))
+	isolated, err := svc.CreateResourceSet(admin, other, 1, 0, personal, nil, nil, nil)
+	check(err)
+	untouched, err := svc.AcquireGrant(bob, other, isolated.ID)
+	check(err)
+	process(untouched.ID)
+	_, err = svc.SetCourseInactive(admin, cid)
+	check(err)
+	plan, err := svc.PreviewGrantReleases(admin, cid)
+	check(err)
+	if plan.Count != 4 || get(b.ID).Phase != resource.Active {
+		t.Fatal("deactivation changed grants", plan)
+	}
+	if err = svc.ReleaseAllGrants(bob, cid, plan); !errors.Is(err, course.ErrForbidden) {
+		t.Fatal(err)
+	}
+	stale := resource.ReleaseSnapshot(cid, []int64{n.ID, b.ID, p.ID, untouched.ID})
+	if err = svc.ReleaseAllGrants(admin, cid, stale); !errors.Is(err, resource.ErrGrantsChanged) {
+		t.Fatal("accepted stale plan", err)
+	}
+	if get(b.ID).Phase != resource.Active {
+		t.Fatal("partial release")
+	}
+	check(svc.ReleaseAllGrants(admin, cid, plan))
+	if get(untouched.ID).Phase != resource.Active {
+		t.Fatal("released another course")
+	}
+	empty, err := svc.PreviewGrantReleases(admin, cid)
+	check(err)
+	if empty.Count != 0 {
+		t.Fatal(empty)
+	}
+	check(svc.ReleaseAllGrants(admin, cid, empty))
+	process(b.ID)
+	if get(b.ID).Phase != resource.Deleting || get(b.ID).Generation != 2 {
+		t.Fatal("ignored dependents or repeated release")
+	}
+	for _, id := range []int64{l.ID, p.ID, b.ID, n.ID} {
+		process(id)
+		if _, err = st.GetResource(ctx, id); !errors.Is(err, resource.ErrNotFound) {
+			t.Fatal("grant survived", id, err)
+		}
+	}
+	_, err = svc.SetCourseActive(admin, cid)
+	check(err)
+	b = acquire(bob, account)
+	process(b.ID)
+	n = acquire(bob, ns)
+	process(n.ID)
 	p = acquire(bob, pod)
 	process(p.ID)
 	l = acquire(bob, leaf)

@@ -123,6 +123,8 @@ type Service interface {
 	AcquireGrantForStudent(ctx context.Context, cid, setID int64, username string) (resource.Grant, error)
 	Grants(ctx context.Context, cid int64) ([]resource.Grant, error)
 	ReleaseGrant(ctx context.Context, cid, id int64, cascade bool) error
+	PreviewGrantReleases(ctx context.Context, cid int64) (resource.ReleasePlan, error)
+	ReleaseAllGrants(ctx context.Context, cid int64, expected resource.ReleasePlan) error
 
 	// RemoveResourceSet schedules cleanup of all grants. A non-nil count must match at confirmation.
 	RemoveResourceSet(ctx context.Context, courseID, setID int64, opts resource.Removal) error

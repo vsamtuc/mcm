@@ -263,6 +263,22 @@ while the grant period remains open. MCM also initiates cleanup when the
 grant expires or the owner loses eligibility. Expiration can coincide with
 the end of a lab or a course and must work without an active user session.
 
+Inactive courses reject new grants, including requests made on behalf of
+students. The store checks this under the course lock. Existing grants
+remain visible and eligible for manual release and scheduled expiration.
+
+Deactivation is reversible and does not request deletion. Primary instructors
+and admins can separately release all student, team and membership grants
+on active or inactive courses. This keeps the sets, dependencies and course
+status intact. Deactivate first to prevent new requests during cleanup.
+
+`GET /api/courses/{id}/grants/release-all` returns the count and snapshot
+of grants awaiting a release request. POST the same fields with
+`"confirm": true` to that URL. The store verifies the exact IDs under the
+course lock. A changed inventory returns 409 and requires a fresh preview.
+A 202 response means deletion has been queued. Previously requested releases
+keep their retry schedules. The worker deletes dependents first.
+
 Managers may set an optional RFC 3339 `expires_at` when creating a resource
 set. The UI accepts UTC. The stored deadline is the earliest of that date
 and all prerequisite deadlines. It is fixed at creation and applies to
@@ -316,7 +332,6 @@ resource needs attention.
 
 ### Open policy questions
 
-- Should course deactivation suspend access or trigger reclamation?
 - Can students supply acquisition parameters? How should changes to a
   set's seed spec propagate to existing grants?
 
@@ -402,8 +417,7 @@ Removing or replacing a member requests deletion of their membership
 grants in the membership transaction. Withdrawal also reclaims personal
 grants. Shared grants survive both events. Disbandment and course deletion
 require outstanding grants in their respective scopes to be released first.
-Real infrastructure drivers and cleanup on course
-deactivation remain future work.
+Real infrastructure drivers remain future work.
 
 ## Persistence and deployment
 

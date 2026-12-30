@@ -183,6 +183,10 @@ mcmctl resource create-set 3 1 --provisioner 0 --limit 2 --spec set.json
 mcmctl resource sets 3
 ```
 
+When a course is inactive, `resource sets` marks otherwise available sets
+as inactive. Both direct and delegated acquisitions return HTTP 409.
+Existing grants can still be released.
+
 Add `--expires-at 2030-06-30T18:00:00Z` to `resource create-set` to end all
 grants at a shared deadline. Use RFC 3339 with a time zone. The earliest
 prerequisite deadline also applies, even when you omit this option.
@@ -200,6 +204,25 @@ allocations. As a member run `mcmctl team acquire 1 3 5` to request a resource
 from set 5. Any current member or manager can release it for the whole team with
 `mcmctl team release 1 3 12 --yes`. After releasing all allocations,
 `mcmctl team disband 1 3 --yes` permanently retires the team.
+
+### Release all resources in a course
+
+Deactivation leaves existing grants in place. To close a course and release
+its resources, a primary instructor or admin can run
+
+```sh
+mcmctl course deactivate 3
+mcmctl resource grants 3
+mcmctl resource release-all 3
+mcmctl resource release-all 3 --yes
+```
+
+Without `--yes` the command only previews the count. With `--yes` it takes
+a fresh snapshot and requests deletion of all current grants, including
+pending and failed acquisitions. Data may be permanently lost. Check
+`mcmctl resource grants 3` for progress. The sets remain available for reuse.
+You can also release all grants on an active course where new requests
+remain possible.
 
 ### Acquire and release for a student
 

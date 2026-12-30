@@ -13,6 +13,7 @@
 
   </div>
   {{if .Error}}<div role="alert" class="alert alert-error">{{.Error}}</div>{{end}}
+  {{if not .Course.Active}}<p>New resource requests are closed while this course is inactive.</p>{{end}}
   {{if .Personal}}
   <article id="personal" class="bg-base-100 shadow-sm rounded-box p-6 space-y-4">
     <h2 class="text-xl font-semibold">Student and membership resources</h2>
@@ -22,7 +23,7 @@
       {{range $name,$id := .Dependencies}}<span>{{$name}} · Set #{{$id}}</span>{{end}}
       {{if .ExpiresAt}}<span>{{if .Expired}}Expired{{else}}Expires{{end}} {{.ExpiresAt.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}</span>{{end}}
       {{if .Deleting}}<p>Removal in progress</p>
-      {{else if and $.Student (not .Expired)}}
+      {{else if and $.Course.Active $.Student (not .Expired)}}
         {{if .NeedsTeam}}<p>Join a finalized team first.</p>
         {{else if .Missing}}<p>Acquire and wait for active grants in sets {{.Missing}} first.</p>
         {{else if lt (len .Grants) .Limit}}
@@ -160,7 +161,7 @@
               {{range $name,$id := .Dependencies}}<span>Requires {{$name}} · Set #{{$id}}</span>{{end}}
               {{if .ExpiresAt}}<span>{{if .Expired}}Expired{{else}}Expires{{end}} {{.ExpiresAt.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}</span>{{end}}
               {{if .Deleting}}<span>Removal in progress</span>
-              {{else if and $.Student (not .Expired) (lt (len .IDs) .Limit)}}
+              {{else if and $.Course.Active $.Student (not .Expired) (lt (len .IDs) .Limit)}}
                 <form method="post">
                   <input type="hidden" name="team_id" value="{{$team.ID}}">
                   <input type="hidden" name="set_id" value="{{.SetID}}">

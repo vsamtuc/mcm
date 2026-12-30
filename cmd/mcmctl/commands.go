@@ -59,6 +59,24 @@ func (c *cli) command(a []string) error {
 			}
 			return c.request("POST", path+"/"+a[3]+"/acquire", input, &resource.Grant{})
 		}
+		if a[1] == "release-all" {
+			if len(a) != 3 && (len(a) != 4 || a[3] != "--yes") {
+				return errors.New("use resource release-all COURSE [--yes]")
+			}
+			endpoint := grants + "/release-all"
+			var plan resource.ReleasePlan
+			if err := c.do("GET", endpoint, nil, &plan); err != nil {
+				return err
+			}
+			if len(a) == 3 {
+				if c.json {
+					return json.NewEncoder(c.out).Encode(plan)
+				}
+				_, err := fmt.Fprintf(c.out, "Course %s · Grants to release across all students and teams · %d. Resource sets will remain. Use --yes to release all current grants.\n", a[2], plan.Count)
+				return err
+			}
+			return c.request("POST", endpoint, map[string]any{"confirm": true, "count": plan.Count, "snapshot": plan.Snapshot}, nil)
+		}
 		if a[1] == "remove-set" || a[1] == "release" {
 			if len(a) < 4 || !number(a[3]) || !confirmed(a[4:]) {
 				return fmt.Errorf("use resource %s COURSE ID [--cascade] --yes", a[1])
@@ -397,6 +415,9 @@ func (c *cli) print(value any) error {
 				count = strconv.Itoa(*item.AllocationCount)
 			}
 			state := "available"
+			if item.CourseInactive {
+				state = "inactive"
+			}
 			expires := "-"
 			if item.ExpiresAt != nil {
 				expires = item.ExpiresAt.UTC().Format(time.RFC3339)

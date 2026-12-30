@@ -37,6 +37,7 @@ type resourcePageData struct {
 	Total, Matched, First, Last int
 	Prev, Next                  string
 	Error, Notice, Username     string
+	ReleasePlan                 resource.ReleasePlan
 	Selected                    int64
 }
 
@@ -153,13 +154,25 @@ func (h *coursePageHandler) resourcesPage(w http.ResponseWriter, r *http.Request
 			writeError(w, 400, "invalid resource form")
 			return
 		}
+		action := r.PostForm.Get("action")
 		id, e := strconv.ParseInt(r.PostForm.Get("id"), 10, 64)
-		if e != nil || id <= 0 {
+		if action != "release-all" && (e != nil || id <= 0) {
 			writeError(w, 400, "choose a resource or set")
 			return
 		}
-		action := r.PostForm.Get("action")
 		switch action {
+		case "release-all":
+			count, e := strconv.Atoi(r.PostForm.Get("count"))
+			snapshot := r.PostForm.Get("snapshot")
+			if e != nil || count <= 0 || snapshot == "" || r.PostForm.Get("confirm") != "release-all" {
+				writeError(w, 400, "confirm release of all course grants")
+				return
+			}
+			err = h.service.ReleaseAllGrants(ctx, cid, resource.ReleasePlan{Count: count, Snapshot: snapshot})
+			if err == nil {
+				http.Redirect(w, r, fmt.Sprintf("/courses/%d/resources?requested=release-all", cid), 303)
+				return
+			}
 		case "acquire":
 			page.Username = r.PostForm.Get("username")
 			page.Selected = id
@@ -184,6 +197,8 @@ func (h *coursePageHandler) resourcesPage(w http.ResponseWriter, r *http.Request
 			return
 		}
 		page.Error = err.Error()
+	} else if page.Filter.Get("requested") == "release-all" {
+		page.Notice = "Release requested for all confirmed course grants."
 	} else if id, e := strconv.ParseInt(page.Filter.Get("grant"), 10, 64); e == nil && id > 0 {
 		switch page.Filter.Get("requested") {
 		case "acquire":
@@ -218,6 +233,7 @@ func (h *coursePageHandler) resourcesPage(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	page.ReleasePlan = resource.PlanRelease(cid, grants)
 	slices.SortFunc(page.Sets, func(a, b resource.TeamSet) int { return cmp.Compare(a.ID, b.ID) })
 	slices.SortFunc(roster, func(a, b course.RosterEntry) int { return cmp.Compare(a.Username, b.Username) })
 	students := course.Usernames{}

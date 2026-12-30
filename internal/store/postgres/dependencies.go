@@ -131,3 +131,42 @@ func reclaimStudent(ctx context.Context, tx *sql.Tx, cid, sid, tid int64) error 
  AND (($3::bigint=0 AND s.owner_type='Student') OR (s.owner_type='StudentInTeam' AND ($3=0 OR r.team_id=$3)))`, cid, sid, tid)
 	return err
 }
+
+// Serialize with acquisitions and lock the confirmed rows against expiration.
+// Grants already being released retain their retry schedules.
+func (s *Store) RequestGrantReleases(ctx context.Context, cid int64, expected resource.ReleasePlan) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = lockedCourse(ctx, tx, cid); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT r.id FROM resources r JOIN resource_sets s ON s.id=r.resource_set_id
+ WHERE s.course_id=$1 AND s.owner_type IN ('Student','Team','StudentInTeam')
+ AND r.desired_state='present' ORDER BY r.id FOR UPDATE OF r`, cid)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err = rows.Scan(&id); err != nil {
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if resource.ReleaseSnapshot(cid, ids) != expected {
+		return resource.ErrGrantsChanged
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE resources SET desired_state='absent',phase='deleting',
+ generation=generation+1,next_attempt=now(),last_updated=now() WHERE id=ANY($1)`, ids); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

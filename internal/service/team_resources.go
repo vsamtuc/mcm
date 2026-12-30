@@ -264,3 +264,25 @@ func (s *Service) ReleaseGrant(ctx context.Context, cid, id int64, cascade bool)
 	}
 	return s.requestRelease(ctx, id, actor, cascade)
 }
+
+func (s *Service) ReleaseAllGrants(ctx context.Context, cid int64, expected resource.ReleasePlan) error {
+	if err := s.requireCourseManager(ctx, cid); err != nil {
+		return err
+	}
+	if err := s.store.RequestGrantReleases(ctx, cid, expected); err != nil {
+		return err
+	}
+	s.notify()
+	return nil
+}
+
+func (s *Service) PreviewGrantReleases(ctx context.Context, cid int64) (resource.ReleasePlan, error) {
+	if err := s.requireCourseManager(ctx, cid); err != nil {
+		return resource.ReleasePlan{}, err
+	}
+	grants, err := s.Grants(ctx, cid)
+	if err != nil {
+		return resource.ReleasePlan{}, err
+	}
+	return resource.PlanRelease(cid, grants), nil
+}

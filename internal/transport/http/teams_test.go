@@ -10,6 +10,7 @@ import (
 	"github.com/vsamtuc/mcm/internal/service"
 	"github.com/vsamtuc/mcm/internal/store/memory"
 	"github.com/vsamtuc/mcm/pkg/auth"
+	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
 func TestTeamWorkflow(t *testing.T) {
@@ -168,6 +169,15 @@ func TestTeamWorkflow(t *testing.T) {
 	request("prof", "POST", "/courses/1/team-sets", "class_id=1&limit=2&expires_at=bad", 400)
 	request("prof", "POST", "/courses/1/team-sets", "class_id=1&limit=2&provisioner_id=2&expires_at=2099-01-01T00:00", 303)
 	request("prof", "GET", "/courses/1", "", 200, "Expires 01 Jan 2099")
+	request("prof", "PUT", "/api/courses/1", `{"active":false}`, 200)
+	for _, page := range []struct{ user, path string }{{"alice", ui}, {"prof", "/courses/1/resources"}} {
+		body := request(page.user, "GET", page.path, "", 200, "New resource requests are closed")
+		if strings.Contains(body, ">Acquire resource</button>") {
+			t.Fatal("inactive course offered acquisition")
+		}
+	}
+	request("alice", "POST", api, `{"action":"acquire","team_id":3,"set_id":1}`, 409, "inactive")
+	request("prof", "PUT", "/api/courses/1", `{"active":true}`, 200)
 	request("alice", "GET", ui, "", 200, "Acquire resource", "demo", "0/2 allocated")
 	request("carol", "POST", api, `{"action":"acquire","team_id":3,"set_id":1}`, 403)
 	request("prof", "POST", api, `{"action":"acquire","team_id":3,"set_id":1}`, 403)
@@ -287,7 +297,22 @@ func TestTeamWorkflow(t *testing.T) {
 		t.Fatal("filters ignored")
 	}
 	request("prof", "GET", inventory+"?q=alice&phase=failed", "", 200, "No grants match")
+	const bulk = "/api/courses/1/grants/release-all"
+	plan := resource.ReleaseSnapshot(1, []int64{8, 9})
+	if !strings.Contains(filtered, plan.Snapshot) || !strings.Contains(filtered, "2 grants") {
+		t.Fatal("filtered preview excluded grants")
+	}
+	request("alice", "GET", bulk, "", 403)
+	request("prof", "GET", bulk, "", 200, plan.Snapshot)
+	request("prof", "POST", bulk, `{"confirm":false}`, 400)
+	request("prof", "POST", inventory, "action=release-all", 400)
 	request("prof", "POST", inventory, "action=release&id=8", 303)
+	body := `{"confirm":true,"count":2,"snapshot":"` + plan.Snapshot + `"}`
+	request("other", "POST", bulk, body, 403)
+	request("prof", "POST", bulk, body, 409)
+	request("prof", "POST", inventory, "action=release-all&confirm=release-all&count=2&snapshot="+plan.Snapshot, 200, "course grants changed")
+	request("prof", "POST", inventory, "action=release-all&confirm=release-all&count=1&snapshot="+resource.ReleaseSnapshot(1, []int64{9}).Snapshot, 303)
+	request("prof", "GET", bulk, "", 200, `"count":0`)
 	request("admin", "DELETE", "/api/courses/1/grants/9", "", 202)
 	for _, id := range []int64{8, 9} {
 		if err := svc.ProcessResource(t.Context(), id); err != nil {

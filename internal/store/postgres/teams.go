@@ -239,6 +239,9 @@ func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resourc
 	if err != nil {
 		return resource.Resource{}, err
 	}
+	if !c.Active {
+		return resource.Resource{}, resource.ErrCourseInactive
+	}
 	if set.ExpiredAt(time.Now()) {
 		return resource.Resource{}, resource.ErrExpired
 	}

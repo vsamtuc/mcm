@@ -7,14 +7,15 @@ import (
 )
 
 var (
-	ErrExpired       = errors.New("resource set grant period has ended")
-	ErrSetDeleting   = errors.New("resource set is being removed")
-	ErrSetChanged    = errors.New("the number of resources changed. Review the set and confirm removal again")
-	ErrLimit         = errors.New("owner has reached the resource limit for this set")
-	ErrUnavailable   = errors.New("resource driver unavailable")
-	ErrConfiguration = errors.New("invalid resource set configuration")
-	ErrProvision     = errors.New("provisioning incomplete, ask a course manager to release the allocation before trying again")
-	ErrRelease       = errors.New("cleanup incomplete, retry release")
+	ErrCourseInactive = errors.New("cannot acquire resources while the course is inactive")
+	ErrExpired        = errors.New("resource set grant period has ended")
+	ErrSetDeleting    = errors.New("resource set is being removed")
+	ErrSetChanged     = errors.New("the number of resources changed. Review the set and confirm removal again")
+	ErrLimit          = errors.New("owner has reached the resource limit for this set")
+	ErrUnavailable    = errors.New("resource driver unavailable")
+	ErrConfiguration  = errors.New("invalid resource set configuration")
+	ErrProvision      = errors.New("provisioning incomplete, ask a course manager to release the allocation before trying again")
+	ErrRelease        = errors.New("cleanup incomplete, retry release")
 )
 
 // OwnerLimit reads the shared owner policy under the course lock. Existing
@@ -35,6 +36,7 @@ func (s ResourceSet) OwnerLimit() (int, error) {
 
 // TeamSet is the public projection of a set. Provider configuration stays private.
 type TeamSet struct {
+	CourseInactive  bool              `json:"course_inactive,omitempty"`
 	ExpiresAt       *time.Time        `json:"expires_at,omitempty"`
 	Plan            *RemovalPlan      `json:"removal,omitempty"`
 	OwnerType       ResourceOwnerType `json:"owner_type"`

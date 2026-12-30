@@ -27,6 +27,8 @@ func registerResourceRoutes(mux *http.ServeMux, h *coursePageHandler) {
 		writeJSON(w, 200, items)
 	}))
 	mux.HandleFunc("POST /api/courses/{id}/team-sets/{set}/acquire", withCourseID(h.grantAction))
+	mux.HandleFunc("GET /api/courses/{id}/grants/release-all", withCourseID(h.releaseAll))
+	mux.HandleFunc("POST /api/courses/{id}/grants/release-all", withCourseID(h.releaseAll))
 	mux.HandleFunc("DELETE /api/courses/{id}/grants/{grant}", withCourseID(h.grantAction))
 	mux.HandleFunc("POST /courses/{id}/team-sets/{set}/acquire", withCourseID(h.grantAction))
 	mux.HandleFunc("POST /courses/{id}/grants/{grant}/release", withCourseID(h.grantAction))
@@ -60,6 +62,14 @@ func registerResourceRoutes(mux *http.ServeMux, h *coursePageHandler) {
 		if err != nil {
 			handleCourseError(w, err)
 			return
+		}
+		c, err := h.service.GetCourse(r.Context(), cid)
+		if err != nil {
+			handleCourseError(w, err)
+			return
+		}
+		for i := range sets {
+			sets[i].CourseInactive = !c.Active
 		}
 		writeJSON(w, 200, sets)
 	}))
@@ -307,4 +317,32 @@ func (h *coursePageHandler) grantAction(w http.ResponseWriter, r *http.Request, 
 	} else {
 		w.WriteHeader(202)
 	}
+}
+
+func (h *coursePageHandler) releaseAll(w http.ResponseWriter, r *http.Request, cid int64) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet {
+		plan, err := h.service.PreviewGrantReleases(r.Context(), cid)
+		if err != nil {
+			handleCourseError(w, err)
+			return
+		}
+		writeJSON(w, 200, plan)
+		return
+	}
+	var in struct {
+		resource.ReleasePlan
+		Confirm bool `json:"confirm"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || !in.Confirm || in.Count < 0 || in.Snapshot == "" {
+		writeError(w, 400, "confirm release with the course grant count and snapshot")
+		return
+	}
+	if err := h.service.ReleaseAllGrants(r.Context(), cid, in.ReleasePlan); err != nil {
+		handleCourseError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
 }

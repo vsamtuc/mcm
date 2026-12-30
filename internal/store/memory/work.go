@@ -147,3 +147,32 @@ func (s *Store) ExpireGrants(ctx context.Context, now time.Time) error {
 	}
 	return nil
 }
+
+func (s *Store) RequestGrantReleases(ctx context.Context, cid int64, expected resource.ReleasePlan) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r := s.resources
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if _, ok := s.courses[cid]; !ok {
+		return course.ErrNotFound
+	}
+	var ids []int64
+	for id, item := range r.resources {
+		set := r.sets[item.ResourceSetID]
+		if set.CourseID == cid && set.OwnerType.Supported() && item.DesiredState == resource.Present {
+			ids = append(ids, id)
+		}
+	}
+	if resource.ReleaseSnapshot(cid, ids) != expected {
+		return resource.ErrGrantsChanged
+	}
+	now := time.Now()
+	for _, id := range ids {
+		r.resources[id] = requestRemoval(r.resources[id], now)
+	}
+	return nil
+}

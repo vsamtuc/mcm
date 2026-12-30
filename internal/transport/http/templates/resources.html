@@ -11,7 +11,8 @@
   {{if .Notice}}<div role="status" class="alert alert-success">{{.Notice}} Refresh to check progress.</div>{{end}}
   <article class="rounded-box bg-base-100 shadow-sm p-5 space-y-3">
     <h2 class="text-lg font-semibold">Acquire for a student</h2>
-    {{if not .Sets}}<p>Create a resource set to get started.</p>
+    {{if not .Course.Active}}<p>New resource requests are closed while this course is inactive.</p>
+    {{else if not .Sets}}<p>Create a resource set to get started.</p>
     {{else if not .Students}}<p>Enroll students before requesting resources.</p>
     {{else}}
     <form method="post" class="grid gap-3 md:grid-cols-[1fr_1.5fr_auto] items-end">
@@ -38,6 +39,19 @@
         <h2 class="text-lg font-semibold">Grants <span class="badge badge-neutral">{{.Total}}</span></h2>
         <a class="btn btn-ghost btn-sm" href="{{.RefreshURL}}">↻ Refresh</a>
       </div>
+      {{if .ReleasePlan.Count}}
+      <details>
+        <summary class="btn btn-sm btn-outline btn-error">Release all resources</summary>
+        <form method="post" class="mt-3 space-y-2">
+          <p>Release <strong>{{.ReleasePlan.Count}} grant{{if ne .ReleasePlan.Count 1}}s{{end}}</strong> across all students and teams in {{.Course.Code}}? This includes grants hidden by filters or pagination.</p>
+          <p>Resource data may be permanently lost. Resource sets and course status stay unchanged.{{if .Course.Active}} Students can request new grants while this course remains active.{{end}}</p>
+          <input type="hidden" name="action" value="release-all">
+          <input type="hidden" name="count" value="{{.ReleasePlan.Count}}">
+          <input type="hidden" name="snapshot" value="{{.ReleasePlan.Snapshot}}">
+          <button class="btn btn-sm btn-error" name="confirm" value="release-all">Confirm release of all course resources</button>
+        </form>
+      </details>
+      {{end}}
       <form method="get" class="flex flex-wrap gap-3 items-end">
         <input type="hidden" name="sort" value="{{.Sort}}">
         <input type="hidden" name="dir" value="{{.Direction}}">
