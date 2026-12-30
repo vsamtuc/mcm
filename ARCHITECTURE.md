@@ -231,7 +231,11 @@ pending removal and cross-course references. Bindings are immutable. Since
 a new set can reference only existing sets, the graph is acyclic by
 construction. Class definitions themselves can refer to their own type.
 
-Acquisition is explicit. Under the course lock, MCM verifies enrollment
+Acquisition is explicit. A course manager can also request a grant for an
+enrolled student. MCM resolves the username within the course roster and
+keeps the manager as the authenticated caller. The student's identity
+determines the grant owner and team. Both paths use the same allocation
+logic. Under the course lock, MCM verifies enrollment
 and any required finalized membership, resolves each bound input to one
 active grant with the correct owner, and saves the exact grant IDs with
 the dependent. `BuildSpec` receives the named grant snapshots. On each
@@ -239,7 +243,13 @@ the dependent. `BuildSpec` receives the named grant snapshots. On each
 their spec and latest driver status. No dependency conveys provisioner
 credentials. The public grant view contains IDs, bindings and phase.
 
-Ordinary release refuses a grant with dependents. Explicit cascade marks
+Enrolled students can release their own personal and membership grants.
+Any current member of a finalized team can release a shared grant. The
+store rechecks enrollment, ownership and any required team membership
+under the course lock. A grant consumes capacity until cleanup completes.
+
+Ordinary release refuses a grant with dependents. Only course managers
+can request a cascade or remove a set. Explicit cascade marks
 the entire dependent subtree for deletion atomically. The worker skips
 each prerequisite until its last dependent has completed deletion, even
 across provisioners, retries and restarts. A grant cascade leaves the
@@ -295,10 +305,6 @@ resource needs attention.
 ### Open policy questions
 
 - Should course deactivation suspend access or trigger reclamation?
-- Who may manually release shared grants, and when may a manual release
-  cascade to dependents?
-- How should acquisition handle a missing or pending prerequisite, and
-  how should it select among multiple eligible instances?
 - Can students supply acquisition parameters? How should changes to a
   set's seed spec propagate to existing grants?
 

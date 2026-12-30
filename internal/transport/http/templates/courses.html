@@ -44,7 +44,7 @@
 <section class="space-y-6">
   {{if .Error}}<div role="alert" class="alert alert-error">{{.Error}}</div>{{end}}
   <a class="link" href="/courses">All managed courses</a>
-  <div class="flex flex-wrap justify-between gap-4"><h1 class="text-3xl font-bold">{{.Title}}</h1><a class="btn" href="/courses/{{.Course.ID}}/teams">Manage teams</a></div>
+  <div class="flex flex-wrap justify-between gap-4"><h1 class="text-3xl font-bold">{{.Title}}</h1><div class="flex flex-wrap gap-2"><a class="btn" href="/courses/{{.Course.ID}}/teams">Manage teams</a><a class="btn btn-primary" href="/courses/{{.Course.ID}}/resources">Manage resources</a></div></div>
   <form method="post" action="/courses/{{.Course.ID}}" class="bg-base-100 rounded-box p-6 space-y-4 shadow-sm">
     {{template "fields" .Course}}
     <label>Status
@@ -96,7 +96,7 @@
           <p role="status">Removal in progress · {{.AllocationCount}} remaining. Refresh to check progress.</p>
         {{else}}
           <div class="flex flex-wrap items-start justify-between gap-3">
-            <span>Grants · {{.AllocationCount}}</span>
+            <a class="link" href="/courses/{{$.Course.ID}}/resources?set={{.ID}}">View grants · {{.AllocationCount}}</a>
             <details>
               <summary class="btn btn-sm btn-outline btn-error">Remove</summary>
               <form method="post" action="/courses/{{$.Course.ID}}/team-sets/{{.ID}}/remove" class="mt-3 space-y-2">

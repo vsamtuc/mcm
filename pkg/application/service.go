@@ -119,6 +119,7 @@ type Service interface {
 		spec map[string]interface{}, dependencies resource.Bindings) (resource.ResourceSet, error)
 
 	AcquireGrant(ctx context.Context, cid, setID int64) (resource.Grant, error)
+	AcquireGrantForStudent(ctx context.Context, cid, setID int64, username string) (resource.Grant, error)
 	Grants(ctx context.Context, cid int64) ([]resource.Grant, error)
 	ReleaseGrant(ctx context.Context, cid, id int64, cascade bool) error
 

@@ -419,6 +419,9 @@ func TestResourceOwnerScope(t *testing.T) {
 	if _, err := svc.GetResource(student, theirs.ID); !errors.Is(err, course.ErrForbidden) {
 		t.Fatalf("unrelated team: %v", err)
 	}
+	if err := svc.ReleaseResource(student, theirs.ID); !errors.Is(err, course.ErrForbidden) {
+		t.Fatalf("non-member release: %v", err)
+	}
 	if _, err := svc.TeamAddMember(ctx, team.ID, team.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -432,7 +435,7 @@ func TestResourceOwnerScope(t *testing.T) {
 	if _, err := svc.GetResource(student, theirs.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.ReleaseResource(student, theirs.ID); !errors.Is(err, course.ErrForbidden) {
+	if err := svc.ReleaseResource(student, theirs.ID); err != nil {
 		t.Fatalf("release: %v", err)
 	}
 }

@@ -175,7 +175,10 @@ func TestTeamWorkflow(t *testing.T) {
 	request("carol", "GET", ui, "", 200, "Resource #1", "Acquire resource")
 	request("bob", "GET", api, "", 200, "[]")
 	request("prof", "POST", api, `{"action":"disband","team_id":3}`, 409)
-	request("prof", "POST", ui, "action=release&team_id=3&resource_id=1", 303)
+	request("bob", "POST", api, `{"action":"release","team_id":3,"resource_id":1}`, 403)
+	request("carol", "GET", ui, "", 200, "Confirm team release")
+	request("carol", "POST", api, `{"action":"release","team_id":3,"resource_id":1,"cascade":true}`, 403)
+	request("carol", "POST", ui, "action=release&team_id=3&resource_id=1", 303)
 	if err := svc.ProcessResource(t.Context(), 1); err != nil {
 		t.Fatal(err)
 	}
@@ -227,11 +230,24 @@ func TestTeamWorkflow(t *testing.T) {
 	request("alice", "POST", "/courses/1/team-sets/5/acquire", "", 303)
 	request("prof", "GET", ui, "", 200, "Release with dependents", "account → #4")
 	request("alice", "DELETE", "/api/courses/1/grants/4?cascade=true", "", 403)
+	page := request("alice", "GET", ui, "", 200, "Release dependent resources first", "/grants/6/release")
+	if strings.Contains(page, "Release with dependents") || strings.Contains(page, "/grants/4/release") {
+		t.Fatal("student offered blocked release")
+	}
+	request("carol", "DELETE", "/api/courses/1/grants/6", "", 403)
+	request("alice", "DELETE", "/api/courses/1/grants/4", "", 409)
+	request("alice", "POST", "/courses/1/grants/6/release", "", 303)
+	request("alice", "POST", sets+"/5/acquire", "", 409)
+	if err := svc.ProcessResource(t.Context(), 6); err != nil {
+		t.Fatal(err)
+	}
+	request("alice", "GET", ui, "", 200, "/grants/4/release", "/team-sets/5/acquire")
+	request("alice", "POST", "/courses/1/team-sets/5/acquire", "", 303)
 	request("prof", "DELETE", sets+"/3", "", 409)
 	const cascade = "/courses/1/team-sets/3/remove"
 	request("prof", "POST", cascade, "confirm=remove&cascade=yes&count=2&sets=%5B3%5D", 200, "Review the set")
 	request("prof", "POST", cascade, "confirm=remove&cascade=yes&count=2&sets=%5B3+5%5D", 303)
-	for _, id := range []int64{6, 4} {
+	for _, id := range []int64{7, 4} {
 		if err := svc.ProcessResource(t.Context(), id); err != nil {
 			t.Fatal(err)
 		}
@@ -241,6 +257,40 @@ func TestTeamWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	request("prof", "GET", sets, "", 200, "[]")
+	const inventory = "/courses/1/resources"
+	request("prof", "GET", "/courses/1", "", 200, "Manage resources", inventory)
+	request("prof", "GET", inventory, "", 200, "No resources have been acquired yet")
+	request("alice", "GET", inventory, "", 403)
+	request("other", "GET", inventory, "", 403)
+	request("prof", "POST", sets, `{"class_id":1,"owner_type":"Student"}`, 201)
+	request("alice", "POST", sets+"/6/acquire", `{"username":"carol"}`, 403)
+	request("other", "POST", sets+"/6/acquire", `{"username":"alice"}`, 403)
+	request("prof", "POST", sets+"/6/acquire", `{"username":"unknown"}`, 409)
+	request("admin", "POST", sets+"/6/acquire", `{"username":"alice","owner_id":2}`, 400)
+	request("admin", "POST", sets+"/6/acquire", `{"username":"ALICE"}`, 201, `"owner_id":1`)
+	request("other", "POST", inventory, "action=release&id=8", 403)
+	request("alice", "POST", inventory, "action=acquire&id=6&username=carol", 403)
+	request("prof", "POST", inventory, "action=acquire&id=6&username=carol", 303)
+	request("prof", "POST", inventory, "action=acquire&id=6&username=carol", 200, "resource limit")
+	if err := svc.ProcessResource(t.Context(), 8); err != nil {
+		t.Fatal(err)
+	}
+	sorted := request("admin", "GET", inventory+"?sort=owner&dir=asc", "", 200, `id="grant-8"`, `id="grant-9"`, "Confirm release", `aria-sort="ascending"`)
+	if strings.Index(sorted, `id="grant-8"`) > strings.Index(sorted, `id="grant-9"`) {
+		t.Fatal("owner sort")
+	}
+	filtered := request("prof", "GET", inventory+"?q=ALIce&owner=Student&phase=active&set=6", "", 200, `id="grant-8"`, "1 matching grants")
+	if strings.Contains(filtered, `id="grant-9"`) {
+		t.Fatal("filters ignored")
+	}
+	request("prof", "GET", inventory+"?q=alice&phase=failed", "", 200, "No grants match")
+	request("prof", "POST", inventory, "action=release&id=8", 303)
+	request("admin", "DELETE", "/api/courses/1/grants/9", "", 202)
+	for _, id := range []int64{8, 9} {
+		if err := svc.ProcessResource(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
 	request("prof", "POST", ui, "action=disband&team_id=3", 303)
 
 }

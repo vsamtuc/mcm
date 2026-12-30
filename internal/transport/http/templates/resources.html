@@ -1,0 +1,120 @@
+{{define "resources_content"}}
+<section class="space-y-5">
+  <div class="flex flex-wrap gap-3 justify-between items-center">
+    <div>
+      <a class="link link-hover text-sm" href="/courses/{{.Course.ID}}">← {{.Course.Code}} · {{.Course.Title}}</a>
+      <h1 class="text-3xl font-bold mt-2">Course resources</h1>
+    </div>
+    <a class="btn btn-outline btn-sm" href="/courses/{{.Course.ID}}#resources">Manage resource sets</a>
+  </div>
+  {{if .Error}}<div role="alert" class="alert alert-error">{{.Error}}</div>{{end}}
+  {{if .Notice}}<div role="status" class="alert alert-success">{{.Notice}} Refresh to check progress.</div>{{end}}
+  <article class="rounded-box bg-base-100 shadow-sm p-5 space-y-3">
+    <h2 class="text-lg font-semibold">Acquire for a student</h2>
+    {{if not .Sets}}<p>Create a resource set to get started.</p>
+    {{else if not .Students}}<p>Enroll students before requesting resources.</p>
+    {{else}}
+    <form method="post" class="grid gap-3 md:grid-cols-[1fr_1.5fr_auto] items-end">
+      <label class="text-sm font-medium">Student username
+        <input list="enrolled" class="input input-bordered w-full mt-1" name="username" required value="{{.Username}}" autocomplete="off" placeholder="Find an enrolled student">
+        <datalist id="enrolled">{{range .Students}}<option value="{{.Username}}">{{with index $.StudentTeams .StudentID}}{{.}}{{else}}No finalized team{{end}}</option>{{end}}</datalist>
+      </label>
+      <label class="text-sm font-medium">Resource set
+        <select name="id" class="select select-bordered w-full mt-1" required>
+          <option value="">Choose a set</option>
+          {{range .Sets}}{{if not .Deleting}}
+          <option value="{{.ID}}" {{if eq $.Selected .ID}}selected{{end}}>#{{.ID}} · {{.Name}} {{.Version}} · {{.OwnerType}}{{range $name,$target := .Dependencies}} · {{$name}} #{{$target}}{{end}}</option>
+          {{end}}{{end}}
+        </select>
+      </label>
+      <button class="btn btn-primary" name="action" value="acquire">Acquire resource</button>
+    </form>
+    <p class="text-sm opacity-75">Team grants are shared by the student's finalized team. Membership grants belong to that student within the team.</p>
+    {{end}}
+  </article>
+  <article class="rounded-box bg-base-100 shadow-sm">
+    <div class="p-5 space-y-4">
+      <div class="flex flex-wrap justify-between items-center gap-2">
+        <h2 class="text-lg font-semibold">Grants <span class="badge badge-neutral">{{.Total}}</span></h2>
+        <a class="btn btn-ghost btn-sm" href="{{.RefreshURL}}">↻ Refresh</a>
+      </div>
+      <form method="get" class="flex flex-wrap gap-3 items-end">
+        <input type="hidden" name="sort" value="{{.Sort}}">
+        <input type="hidden" name="dir" value="{{.Direction}}">
+        <label class="text-sm grow">Search
+          <input class="input input-bordered input-sm w-full block mt-1" name="q" value="{{.Filter.Get "q"}}" placeholder="Username, team, class or #ID">
+        </label>
+        <label class="text-sm">Owner
+          <select class="select select-bordered select-sm block mt-1 !py-0 !leading-normal" name="owner">
+            <option value="">All owners</option>
+            {{range .Owners}}<option {{if eq . ($.Filter.Get "owner")}}selected{{end}}>{{.}}</option>{{end}}
+          </select>
+        </label>
+        <label class="text-sm">Set
+          <select class="select select-bordered select-sm block mt-1 !py-0 !leading-normal" name="set">
+            <option value="">All sets</option>
+            {{range .Sets}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) ($.Filter.Get "set")}}selected{{end}}>#{{.ID}} · {{.Name}}</option>{{end}}
+          </select>
+        </label>
+        <label class="text-sm">Phase
+          <select class="select select-bordered select-sm block mt-1 !py-0 !leading-normal" name="phase">
+            <option value="">All phases</option>
+            {{range .Phases}}<option {{if eq . ($.Filter.Get "phase")}}selected{{end}}>{{.}}</option>{{end}}
+          </select>
+        </label>
+        <button class="btn btn-sm btn-primary">Filter</button>
+        <a class="btn btn-sm btn-ghost" href="/courses/{{.Course.ID}}/resources">Reset</a>
+      </form>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="table table-sm">
+        <thead class="bg-base-200 text-base-content"><tr>
+          {{range .Columns}}
+          <th {{if eq .Key $.Sort}}aria-sort="{{if eq $.Direction "asc"}}ascending{{else}}descending{{end}}"{{end}}>
+            <a class="link link-hover whitespace-nowrap" href="{{$.SortURL .Key}}">{{.Label}} {{if eq .Key $.Sort}}{{if eq $.Direction "asc"}}↑{{else}}↓{{end}}{{else}}↕{{end}}</a>
+          </th>
+          {{end}}
+          <th>Dependencies</th><th>Action</th>
+        </tr></thead>
+        <tbody>
+        {{range .Rows}}
+          <tr class="hover" id="grant-{{.ID}}">
+            <td class="font-mono font-semibold">#{{.ID}}</td>
+            <td>#{{.SetID}}<div class="text-xs opacity-70 whitespace-nowrap">{{.Class}}</div></td>
+            <td><strong>{{.Owner}}</strong><div class="text-xs opacity-70">{{if eq .OwnerType "StudentInTeam"}}Membership{{else}}{{.OwnerType}}{{end}}</div></td>
+            <td>{{if .Team}}{{.Team}} <span class="text-xs opacity-70">#{{.TeamID}}</span>{{else}}—{{end}}</td>
+            <td><span class="badge badge-sm {{if eq .Phase "active"}}badge-success{{else if eq .Phase "failed"}}badge-error{{else if .Releasing}}badge-warning{{else}}badge-info{{end}}">{{.Phase}}</span></td>
+            <td class="whitespace-nowrap">{{.CreatedAt.UTC.Format "02 Jan 2006"}}<div class="text-xs opacity-70">{{.CreatedAt.UTC.Format "15:04 UTC"}}</div></td>
+            <td>{{range $name,$id := .Dependencies}}<div class="whitespace-nowrap">{{$name}} → #{{$id}}</div>{{else}}—{{end}}</td>
+            <td>
+              {{if .Releasing}}<span class="text-xs">Release requested</span>
+              {{else}}
+              <details>
+                <summary class="btn btn-sm btn-outline btn-error">Release</summary>
+                <form method="post" class="space-y-2 py-2 min-w-40">
+                  <input type="hidden" name="id" value="{{.ID}}">
+                  <p>Release #{{.ID}} for {{.Owner}}?{{if eq .OwnerType "Team"}} This affects the whole team.{{end}}</p>
+                  {{if .HasDependents}}
+                    <p>This also releases all direct and indirect dependents, including those hidden by filters.</p>
+                    <button class="btn btn-sm btn-error" name="action" value="cascade">Release with dependents</button>
+                  {{else}}
+                    <button class="btn btn-sm btn-error" name="action" value="release">Confirm release</button>
+                  {{end}}
+                </form>
+              </details>
+              {{end}}
+            </td>
+          </tr>
+        {{else}}
+          <tr><td colspan="8" class="text-center py-10">{{if .Total}}No grants match these filters.{{else}}No resources have been acquired yet.{{end}}</td></tr>
+        {{end}}
+        </tbody>
+      </table>
+    </div>
+    {{if .Matched}}<div class="flex items-center justify-between p-4 text-sm">
+      <span>{{.First}}–{{.Last}} of {{.Matched}} matching grants</span>
+      <div>{{if .Prev}}<a class="btn btn-sm" href="{{.Prev}}">Previous</a>{{end}} {{if .Next}}<a class="btn btn-sm" href="{{.Next}}">Next</a>{{end}}</div>
+    </div>{{end}}
+  </article>
+</section>
+{{end}}

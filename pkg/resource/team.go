@@ -3,6 +3,7 @@ package resource
 import (
 	"encoding/json"
 	"errors"
+	"time"
 )
 
 var (
@@ -48,6 +49,8 @@ type TeamSet struct {
 
 // Grant is the public allocation view. Driver spec and status stay private.
 type Grant struct {
+	CreatedAt     time.Time         `json:"created_at"`
+	Releasing     bool              `json:"releasing,omitempty"`
 	ID            int64             `json:"id"`
 	SetID         int64             `json:"set_id"`
 	OwnerType     ResourceOwnerType `json:"owner_type"`

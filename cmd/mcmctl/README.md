@@ -191,9 +191,25 @@ acquisition and release. A grant holds capacity until deletion completes.
 
 For a finalized team, `team get` shows available resource set IDs and existing
 allocations. As a member run `mcmctl team acquire 1 3 5` to request a resource
-from set 5. As a manager release an allocation by resource ID with
+from set 5. Any current member or manager can release it for the whole team with
 `mcmctl team release 1 3 12 --yes`. After releasing all allocations,
 `mcmctl team disband 1 3 --yes` permanently retires the team.
+
+### Acquire and release for a student
+
+Primary instructors and admins can request resources for a student by
+enrolled username. For example, to acquire set 5 for Alice in course 3,
+inspect the result and then release it if the returned grant ID is 12, run
+
+```sh
+mcmctl resource acquire 3 5 --for alice
+mcmctl resource grants 3
+mcmctl resource release 3 12 --yes
+```
+
+Team grants belong to Alice's entire finalized team. A membership grant
+belongs to Alice in that team. The usual prerequisites and limits apply.
+Release uses the grant ID, so no username is needed.
 
 ### Named dependencies
 
@@ -220,8 +236,10 @@ mcmctl resource grants 3
 
 Once both grants are active, run `mcmctl resource acquire 3 47`.
 Use `mcmctl --json resource grants 3` to inspect the exact bindings.
-A manager can release grant 12 with `mcmctl resource release 3 12 --yes`.
-Add `--cascade` to release all grants depending on it. The sets remain.
+Use `mcmctl resource release 3 12 --yes` for your own student or membership
+grant, or a shared grant of your finalized team. Release dependents first.
+After deletion completes you can acquire again. Course managers can also
+release grants and add `--cascade` to include all dependents. The sets remain.
 
 ### Remove a resource set
 

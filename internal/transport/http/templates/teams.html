@@ -28,19 +28,24 @@
         <form method="post" action="/courses/{{$.Course.ID}}/team-sets/{{.ID}}/acquire"><button class="btn btn-sm">Acquire resource</button></form>
         {{end}}
       {{end}}
+      {{$personal := .}}
       {{range .Grants}}
       <div class="flex flex-wrap gap-2 items-center">
         Resource #{{.ID}} · {{.Phase}}
         {{if $.Staff}}· {{with index $.Names .OwnerID}}{{.}}{{else}}Student #{{.OwnerID}}{{end}}{{end}}
         {{if .TeamID}}· Team #{{.TeamID}}{{end}}
         {{range $name,$id := .Dependencies}}<span>{{$name}} → #{{$id}}</span>{{end}}
-        {{if $.Staff}}
+        {{if and (not $personal.Deleting) (ne .Phase "deleting")}}
+        {{if and $.Student .HasDependents}}
+          <span>Release dependent resources first.</span>
+        {{else if or $.Staff (and $.Student (not $personal.NeedsTeam))}}
         <form method="post" action="/courses/{{$.Course.ID}}/grants/{{.ID}}/release">
           {{if .HasDependents}}<details><summary class="btn btn-sm btn-outline btn-error">Release with dependents</summary>
           <p>Also release all direct and indirect dependents of #{{.ID}}.</p>
           <button name="cascade" value="yes" class="btn btn-sm btn-error">Confirm cascading release</button></details>
           {{else}}<button class="btn btn-sm">Release</button>{{end}}
         </form>
+        {{end}}
         {{end}}
       </div>
       {{end}}
@@ -165,10 +170,18 @@
                 <form method="post">
                   Resource #{{.}} · {{index $set.Phases .}}
                   {{range $name,$id := index $set.Bindings .}}<span>{{$name}} → #{{$id}}</span>{{end}}
-                  {{if and $.Staff (not $set.Deleting)}}
+                  {{if and (or $.Staff $.Student) (not $set.Deleting) (ne (index $set.Phases .) "deleting")}}
                     <input type="hidden" name="team_id" value="{{$team.ID}}">
                     <input type="hidden" name="resource_id" value="{{.}}">
-                    {{if index $set.HasDependents .}}
+                    {{if and $.Student (index $set.HasDependents .)}}
+                    <span>Release dependent resources first or ask a course manager.</span>
+                    {{else if $.Student}}
+                    <details>
+                      <summary class="btn btn-sm btn-outline">Release</summary>
+                      <p>Release resource #{{.}} for everyone on {{$team.Name}}? A member can acquire it again after cleanup.</p>
+                      <button class="btn btn-sm btn-error" name="action" value="release">Confirm team release</button>
+                    </details>
+                    {{else if index $set.HasDependents .}}
                     <details>
                       <summary class="btn btn-sm btn-outline btn-error">Release with dependents</summary>
                       <p>This also releases every grant that depends directly or indirectly on #{{.}}.</p>

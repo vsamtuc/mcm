@@ -102,6 +102,8 @@
       {{template "courses_content" .}}
     {{else if eq .ContentTemplate "provisioners_content"}}
       {{template "provisioners_content" .}}
+    {{else if eq .ContentTemplate "resources_content"}}
+      {{template "resources_content" .}}
     {{else if eq .ContentTemplate "teams_content"}}
       {{template "teams_content" .}}
     {{else if eq .ContentTemplate "detail_content"}}

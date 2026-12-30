@@ -154,8 +154,25 @@ shared namespace. Wait for both to become active before requesting the
 membership grant. The demo driver simulates these steps. The optional
 `member` input can also reference another membership set.
 
-Managers can release individual grants or remove sets. A prerequisite
-returns HTTP 409 while dependents exist. Explicit cascade includes all direct
+Primary instructors and admins can open **Manage resources** from the course
+page. Search by username, team, class or resource ID. Filter by owner type,
+set and phase, or select a column heading to change the sort order.
+**View grants** opens the same page filtered to one set.
+
+To acquire on behalf of a student, choose an enrolled username and set.
+For team and membership sets, MCM resolves the student's finalized team.
+Enrollment, capacity and dependency checks apply just as they do for a
+student request. Release a grant from its row by confirming the action.
+A cascade can affect grants outside the current filters.
+
+On **Teams**, students can choose **Release** for their own personal and
+membership grants. Any current member of a finalized team can release a
+shared grant after confirming that the entire team will lose it. Release
+keeps the set available. Refresh after cleanup to acquire a new grant.
+
+Release dependent grants first. A prerequisite returns HTTP 409 while any
+dependent still exists, including one being deleted. Only managers can
+request cascades or remove sets. Explicit cascade includes all direct
 and indirect dependents. Review the affected set IDs and grant count before
 confirming a set cascade. Releasing a grant preserves the set. Membership
 removal reclaims that student's membership grants. Withdrawal also reclaims
@@ -168,12 +185,15 @@ personal grants. Both preserve shared team grants.
 | GET | `/api/courses/{id}/provisioners?class_id=1` | Discover compatible IDs, names and types as a course manager |
 | GET | `/api/courses/{id}/team-sets` | List all owner types and bindings. Managers also see removal previews |
 | GET | `/api/courses/{id}/grants` | List grants visible to the caller |
-| POST | `/api/courses/{id}/team-sets/{set}/acquire` | Request a grant for the signed-in student or their team |
-| DELETE | `/api/courses/{id}/grants/{grant}` | Release a grant as a manager |
+| POST | `/api/courses/{id}/team-sets/{set}/acquire` | Send an empty body for self-service or `{"username":"alice"}` as a course manager |
+| DELETE | `/api/courses/{id}/grants/{grant}` | Release as owner, current team member for a shared grant, or manager |
 | POST | `/api/courses/{id}/team-sets` | Create a set as a manager with e.g. `{"class_id":1,"limit":2}` |
 | DELETE | `/api/courses/{id}/team-sets/{set}` | Request permanent removal of the set and all its grants as a manager (HTTP 202) |
 
-Append `?cascade=true` to either DELETE endpoint to include dependents.
+The acquisition endpoint returns HTTP 201 and a grant with its owner,
+phase and bound prerequisite IDs. A manager releases a grant using the
+same DELETE endpoint and its grant ID. Only managers can append
+`?cascade=true` to include dependents.
 The existing `team-sets` path supports all three owner types. The default
 `owner_type` is `Team`. Set `provisioner_id` when creating a set. Omitting it selects Null (ID 0).
 The optional `spec` object accepts a demo name prefix and a flag to
@@ -207,7 +227,7 @@ with `GET /api/courses/{id}/students?unassigned=true`.
 | `finalize`, `disband` | `team_id` | Manager |
 | `replace` | `team_id`, `student_id`, `replacement_id` | Manager |
 | `acquire` | `team_id`, `set_id` | Finalized team member |
-| `release` | `team_id`, `resource_id` | Manager |
+| `release` | `team_id`, `resource_id` | Finalized team member or manager |
 
 For example, `{"action":"invite","team_id":3,"student_id":17}` invites student
 17 to team 3. Use `team_formation_policy`, `min_team_size`, `max_team_size` and `team_lock_date` (RFC 3339) on course

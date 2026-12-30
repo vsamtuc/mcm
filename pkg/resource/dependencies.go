@@ -10,7 +10,7 @@ var (
 	ErrDependency    = errors.New("invalid resource set dependency")
 	ErrPrerequisite  = errors.New("an active prerequisite grant is required")
 	ErrAmbiguous     = errors.New("prerequisite sets must have a limit of one per owner")
-	ErrDependents    = errors.New("release dependent grants first or explicitly request cascading release")
+	ErrDependents    = errors.New("release dependent grants first or ask a course manager for a cascading release")
 	ErrDependentSets = errors.New("remove dependent resource sets first")
 )
 

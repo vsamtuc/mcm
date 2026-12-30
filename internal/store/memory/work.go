@@ -2,8 +2,10 @@ package memory
 
 import (
 	"context"
+	"slices"
 	"time"
 
+	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
@@ -18,7 +20,7 @@ func (r *ResourceStore) hasDependents(id int64) bool {
 	return false
 }
 
-func (s *Store) RequestDeletion(ctx context.Context, id int64, cascade bool) error {
+func (s *Store) RequestDeletion(ctx context.Context, id, studentID int64, cascade bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r := s.resources
@@ -27,8 +29,28 @@ func (s *Store) RequestDeletion(ctx context.Context, id int64, cascade bool) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if _, ok := r.resources[id]; !ok {
+	item, ok := r.resources[id]
+	if !ok {
 		return resource.ErrNotFound
+	}
+	if studentID != 0 {
+		set := r.sets[item.ResourceSetID]
+		if _, ok := s.enrollments[set.CourseID][studentID]; !ok || cascade || !set.OwnerType.Supported() {
+			return course.ErrForbidden
+		}
+		if set.OwnerType != resource.OwnerTypeTeam && item.OwnerID != studentID {
+			return course.ErrForbidden
+		}
+		if set.OwnerType != resource.OwnerTypeStudent {
+			tid := item.TeamID
+			if set.OwnerType == resource.OwnerTypeTeam {
+				tid = item.OwnerID
+			}
+			team := s.teams[tid]
+			if team.CourseID != set.CourseID || team.Status != course.Finalized || !slices.Contains(team.Members, studentID) {
+				return course.ErrForbidden
+			}
+		}
 	}
 	if !cascade && r.hasDependents(id) {
 		return resource.ErrDependents

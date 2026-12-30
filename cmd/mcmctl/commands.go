@@ -49,8 +49,15 @@ func (c *cli) command(a []string) error {
 		if a[1] == "grants" && len(a) == 3 {
 			return c.request("GET", grants, nil, &[]resource.Grant{})
 		}
-		if a[1] == "acquire" && len(a) == 4 && number(a[3]) {
-			return c.request("POST", path+"/"+a[3]+"/acquire", nil, &resource.Grant{})
+		if a[1] == "acquire" && len(a) >= 4 && number(a[3]) {
+			var input any
+			if len(a) != 4 {
+				if len(a) != 6 || a[4] != "--for" || strings.TrimSpace(a[5]) == "" {
+					return errors.New("use resource acquire COURSE SET [--for USERNAME]")
+				}
+				input = map[string]string{"username": a[5]}
+			}
+			return c.request("POST", path+"/"+a[3]+"/acquire", input, &resource.Grant{})
 		}
 		if a[1] == "remove-set" || a[1] == "release" {
 			if len(a) < 4 || !number(a[3]) || !confirmed(a[4:]) {

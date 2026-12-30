@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
@@ -62,7 +63,7 @@ func bindGrants(ctx context.Context, tx *sql.Tx, set resource.ResourceSet, r *re
 	return deps, err
 }
 
-func (s *Store) RequestDeletion(ctx context.Context, id int64, cascade bool) error {
+func (s *Store) RequestDeletion(ctx context.Context, id, studentID int64, cascade bool) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -76,6 +77,30 @@ func (s *Store) RequestDeletion(ctx context.Context, id int64, cascade bool) err
 	}
 	if err != nil {
 		return err
+	}
+	// Read membership after locking the course so a concurrent withdrawal
+	// or replacement cannot leave a stale authorization decision.
+	if studentID != 0 {
+		if cascade {
+			return course.ErrForbidden
+		}
+		var allowed bool
+		err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT FROM resources r JOIN resource_sets s ON s.id=r.resource_set_id
+ JOIN course_enrollments e ON e.course_id=s.course_id AND e.student_id=$2
+ WHERE r.id=$1 AND s.course_id=$3 AND (
+ (s.owner_type='Student' AND r.owner_id=$2) OR EXISTS (
+ SELECT FROM teams t JOIN team_memberships m ON m.team_id=t.id
+ WHERE t.course_id=s.course_id AND t.status='finalized' AND m.student_id=$2
+ AND ((s.owner_type='Team' AND t.id=r.owner_id)
+ OR (s.owner_type='StudentInTeam' AND r.owner_id=$2 AND t.id=r.team_id))
+ )))`, id, studentID, cid).Scan(&allowed)
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return course.ErrForbidden
+		}
 	}
 	if !cascade {
 		var blocked bool

@@ -121,7 +121,7 @@ func TestWorkflow(t *testing.T) {
 	}
 	call("student", "team get 1 1", "Resource 1 · active")
 	call("student", "team acquire 1 1 1", "error:409")
-	call("professor", "team release 1 1 1 --yes", "deleting")
+	call("student", "team release 1 1 1 --yes", "deleting")
 	if err := svc.ProcessResource(t.Context(), 1); err != nil {
 		t.Fatal(err)
 	}
@@ -146,14 +146,17 @@ func TestWorkflow(t *testing.T) {
 	call("professor", "resource create-set 1 1 --owner team", "Created resource set 3")
 	call("professor", "resource create-set 1 1 --owner student-in-team --depends account=2 --depends namespace=3", "Created resource set 4")
 	call("student", "resource acquire 1 4", "error:409")
+	call("student", "resource acquire 1 2 --for student", "error:403")
+	call("professor", "resource acquire 1 4 --for student", "error:409")
+	call("admin", "resource acquire 1 2 --for nobody", "error:409")
 	for _, id := range []int64{3, 4, 5} {
-		call("student", fmt.Sprintf("resource acquire 1 %d", id-1), "pending")
+		call("professor", fmt.Sprintf("resource acquire 1 %d --for student", id-1), "pending")
 		if err := svc.ProcessResource(t.Context(), id); err != nil {
 			t.Fatal(err)
 		}
 	}
 	call("student", "--json resource grants 1", `"account":3`)
-	call("professor", "resource release 1 3 --yes", "error:409")
+	call("student", "resource release 1 3 --yes", "error:409")
 	call("professor", "resource release 1 3 --cascade --yes", "OK")
 	for _, id := range []int64{5, 3} {
 		if err := svc.ProcessResource(t.Context(), id); err != nil {

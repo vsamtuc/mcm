@@ -153,9 +153,6 @@ func (s *Service) changeTeamResource(ctx context.Context, cid, actor int64, m co
 			return course.Team{}, err
 		}
 	} else {
-		if actor != 0 {
-			return course.Team{}, course.ErrForbidden
-		}
 		r, err := s.store.GetResource(ctx, m.ResourceID)
 		if err != nil {
 			return course.Team{}, err
@@ -167,7 +164,7 @@ func (s *Service) changeTeamResource(ctx context.Context, cid, actor int64, m co
 		if m.TeamID <= 0 || r.OwnerID != m.TeamID || set.CourseID != cid || set.OwnerType != resource.OwnerTypeTeam {
 			return course.Team{}, course.ErrForbidden
 		}
-		if err = s.releaseResource(ctx, r.ID, m.Cascade); err != nil {
+		if err = s.requestRelease(ctx, r.ID, actor, m.Cascade); err != nil {
 			return course.Team{}, err
 		}
 	}
@@ -192,8 +189,37 @@ func (s *Service) AcquireGrant(ctx context.Context, cid, setID int64) (resource.
 	return grantView(set, item), err
 }
 
+// AcquireGrantForStudent resolves a unique username within the managed
+// course. The manager remains the caller throughout the request.
+func (s *Service) AcquireGrantForStudent(ctx context.Context, cid, setID int64, username string) (resource.Grant, error) {
+	roster, err := s.CourseRoster(ctx, cid)
+	if err != nil {
+		return resource.Grant{}, err
+	}
+	names := course.Usernames{}
+	for _, entry := range roster {
+		names[entry.StudentID] = entry.Username
+	}
+	sid := names.Resolve(username)
+	if sid == 0 {
+		return resource.Grant{}, course.ErrTeamUsername
+	}
+	set, err := s.store.GetResourceSet(ctx, setID)
+	if err != nil {
+		return resource.Grant{}, err
+	}
+	if set.CourseID != cid {
+		return resource.Grant{}, course.ErrForbidden
+	}
+	item, err := s.allocateForStudent(ctx, set, sid, nil)
+	if err != nil {
+		return resource.Grant{}, err
+	}
+	return grantView(set, item), nil
+}
+
 func grantView(set resource.ResourceSet, r resource.Resource) resource.Grant {
-	return resource.Grant{ID: r.ID, SetID: set.ID, OwnerType: set.OwnerType, OwnerID: r.OwnerID, TeamID: r.TeamID, Phase: r.Phase, Dependencies: r.Dependencies, HasDependents: r.HasDependents}
+	return resource.Grant{CreatedAt: r.CreatedAt, Releasing: r.DesiredState == resource.Absent, ID: r.ID, SetID: set.ID, OwnerType: set.OwnerType, OwnerID: r.OwnerID, TeamID: r.TeamID, Phase: r.Phase, Dependencies: r.Dependencies, HasDependents: r.HasDependents}
 }
 
 func (s *Service) Grants(ctx context.Context, cid int64) ([]resource.Grant, error) {
@@ -224,7 +250,8 @@ func (s *Service) Grants(ctx context.Context, cid int64) ([]resource.Grant, erro
 }
 
 func (s *Service) ReleaseGrant(ctx context.Context, cid, id int64, cascade bool) error {
-	if err := s.requireCourseManager(ctx, cid); err != nil {
+	actor, err := s.teamActor(ctx, cid)
+	if err != nil {
 		return err
 	}
 	item, err := s.store.GetResource(ctx, id)
@@ -235,5 +262,5 @@ func (s *Service) ReleaseGrant(ctx context.Context, cid, id int64, cascade bool)
 	if err != nil || set.CourseID != cid || !set.OwnerType.Supported() {
 		return course.ErrForbidden
 	}
-	return s.releaseResource(ctx, id, cascade)
+	return s.requestRelease(ctx, id, actor, cascade)
 }

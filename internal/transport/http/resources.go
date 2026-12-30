@@ -15,6 +15,8 @@ import (
 )
 
 func registerResourceRoutes(mux *http.ServeMux, h *coursePageHandler) {
+	mux.HandleFunc("GET /courses/{id}/resources", withCourseID(h.resourcesPage))
+	mux.HandleFunc("POST /courses/{id}/resources", withCourseID(h.resourcesPage))
 	mux.HandleFunc("GET /api/courses/{id}/grants", withCourseID(func(w http.ResponseWriter, r *http.Request, cid int64) {
 		items, err := h.service.Grants(r.Context(), cid)
 		if err != nil {
@@ -261,7 +263,20 @@ func (h *coursePageHandler) grantAction(w http.ResponseWriter, r *http.Request, 
 	}
 	var grant resource.Grant
 	if acquire {
-		grant, err = h.service.AcquireGrant(r.Context(), cid, id)
+		if !form && r.ContentLength != 0 {
+			var in struct {
+				Username string `json:"username"`
+			}
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+			dec.DisallowUnknownFields()
+			if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || strings.TrimSpace(in.Username) == "" {
+				writeError(w, 400, "expected an enrolled student's username")
+				return
+			}
+			grant, err = h.service.AcquireGrantForStudent(r.Context(), cid, id, in.Username)
+		} else {
+			grant, err = h.service.AcquireGrant(r.Context(), cid, id)
+		}
 	} else {
 		cascade := r.URL.Query().Get("cascade") == "true"
 		if form {

@@ -21,13 +21,19 @@ func (s *Service) AllocateResource(ctx context.Context, resourceSetID int64, spe
 	if err != nil {
 		return resource.Resource{}, err
 	}
+	return s.allocateForStudent(ctx, set, id, spec)
+}
+
+// The selected student's current enrollment and membership determine the
+// owner. The store verifies both again when committing the grant.
+func (s *Service) allocateForStudent(ctx context.Context, set resource.ResourceSet, id int64, spec map[string]interface{}) (resource.Resource, error) {
 	if set.OwnerType == resource.OwnerTypeTeam || set.OwnerType == resource.OwnerTypeStudentInTeam {
 		teams, err := s.store.StudentTeamIDs(ctx, set.CourseID, id)
 		if err != nil {
 			return resource.Resource{}, err
 		}
 		if len(teams) != 1 {
-			return resource.Resource{}, course.ErrForbidden
+			return resource.Resource{}, course.ErrFinalizedOnly
 		}
 		if err := s.requireEnrollment(ctx, set.CourseID, id); err != nil {
 			return resource.Resource{}, err
@@ -60,7 +66,7 @@ func (s *Service) createOwnedResource(ctx context.Context, set resource.Resource
 			return resource.Resource{}, course.ErrForbidden
 		}
 	case resource.OwnerTypeTeam, resource.OwnerTypeStudentInTeam, resource.OwnerTypeStudent:
-		// Only the owner may request an allocation.
+		// Driver-backed grants require an enrolled student, never a raw team ID.
 		return resource.Resource{}, course.ErrForbidden
 	default:
 		return resource.Resource{}, fmt.Errorf("unsupported owner type %q", set.OwnerType)
@@ -79,24 +85,38 @@ func (s *Service) createOwnedResource(ctx context.Context, set resource.Resource
 }
 
 func (s *Service) ReleaseResource(ctx context.Context, resourceID int64) error {
-	return s.releaseResource(ctx, resourceID, false)
-}
-func (s *Service) releaseResource(ctx context.Context, resourceID int64, cascade bool) error {
-	r, err := s.store.GetResource(ctx, resourceID)
+	item, err := s.store.GetResource(ctx, resourceID)
 	if err != nil {
 		return err
 	}
-	set, err := s.managedSet(ctx, r.ResourceSetID)
+	set, err := s.store.GetResourceSet(ctx, item.ResourceSetID)
 	if err != nil {
 		return err
 	}
-	if set.OwnerType.Supported() {
-		if err = s.store.RequestDeletion(ctx, r.ID, cascade); err == nil {
-			s.notify()
+	if !set.OwnerType.Supported() {
+		if err = s.requireCourseManager(ctx, set.CourseID); err != nil {
+			return err
 		}
+		return s.store.DeleteResource(ctx, resourceID)
+	}
+	actor, err := s.teamActor(ctx, set.CourseID)
+	if err != nil {
 		return err
 	}
-	return s.store.DeleteResource(ctx, resourceID)
+	return s.requestRelease(ctx, resourceID, actor, false)
+}
+
+// actor is the authenticated student ID or zero for a verified manager.
+// The store rechecks student ownership under the same lock as deletion.
+func (s *Service) requestRelease(ctx context.Context, id, actor int64, cascade bool) error {
+	if actor != 0 && cascade {
+		return course.ErrForbidden
+	}
+	if err := s.store.RequestDeletion(ctx, id, actor, cascade); err != nil {
+		return err
+	}
+	s.notify()
+	return nil
 }
 
 func (s *Service) GetResource(ctx context.Context, id int64) (resource.Resource, error) {

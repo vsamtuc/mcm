@@ -109,7 +109,14 @@ func exerciseDependencies(t *testing.T, st interface {
 	if err = st.UpdateResourceSet(ctx, original); !errors.Is(err, resource.ErrAmbiguous) {
 		t.Fatal("raised prerequisite limit", err)
 	}
-	a := acquire(alice, account)
+	a, err := svc.AcquireGrantForStudent(admin, cid, account, "student1")
+	check(err)
+	if a.OwnerID != 1 {
+		t.Fatal("personal owner", a)
+	}
+	if _, err = svc.AcquireGrantForStudent(admin, cid, ns, "student1"); !errors.Is(err, course.ErrFinalizedOnly) {
+		t.Fatal("team grant without membership", err)
+	}
 	process(a.ID)
 	if _, err = svc.AcquireGrant(alice, cid, pod); err == nil {
 		t.Fatal("membership grant without a team")
@@ -120,7 +127,11 @@ func exerciseDependencies(t *testing.T, st interface {
 	check(err)
 	_, err = svc.ChangeTeam(admin, cid, course.TeamChange{Action: "finalize", TeamID: team.ID})
 	check(err)
-	n := acquire(bob, ns)
+	n, err := svc.AcquireGrantForStudent(admin, cid, ns, "student2")
+	check(err)
+	if n.OwnerID != team.ID {
+		t.Fatal("shared owner", n)
+	}
 	if _, err = svc.AcquireGrant(alice, cid, pod); !errors.Is(err, resource.ErrPrerequisite) {
 		t.Fatal("pending namespace", err)
 	}
@@ -128,7 +139,8 @@ func exerciseDependencies(t *testing.T, st interface {
 	if _, err = svc.AcquireGrant(bob, cid, pod); !errors.Is(err, resource.ErrPrerequisite) {
 		t.Fatal("used another student's account", err)
 	}
-	p := acquire(alice, pod)
+	p, err := svc.AcquireGrantForStudent(admin, cid, pod, "student1")
+	check(err)
 	if p.Dependencies["account"] != a.ID || p.Dependencies["namespace"] != n.ID || p.TeamID != team.ID || p.OwnerID != 1 {
 		t.Fatal(p)
 	}
@@ -143,6 +155,27 @@ func exerciseDependencies(t *testing.T, st interface {
 	if len(grants) != 1 || grants[0].ID != n.ID {
 		t.Fatal("private grant disclosure", grants)
 	}
+	for _, id := range []int64{a.ID, p.ID, l.ID} {
+		if err = svc.ReleaseGrant(bob, cid, id, false); !errors.Is(err, course.ErrForbidden) {
+			t.Fatal("released another student's grant", id, err)
+		}
+	}
+	if err = svc.ReleaseGrant(alice, cid, l.ID, true); !errors.Is(err, course.ErrForbidden) {
+		t.Fatal("student cascade", err)
+	}
+	if err = svc.ReleaseGrant(alice, cid, n.ID, false); !errors.Is(err, resource.ErrDependents) {
+		t.Fatal("shared dependency", err)
+	}
+	check(svc.ReleaseGrant(alice, cid, l.ID, false))
+	if err = svc.ReleaseGrant(alice, cid, p.ID, false); !errors.Is(err, resource.ErrDependents) {
+		t.Fatal("pending dependent", err)
+	}
+	if _, err = svc.AcquireGrant(alice, cid, leaf); !errors.Is(err, resource.ErrLimit) {
+		t.Fatal("capacity freed early", err)
+	}
+	process(l.ID)
+	l = acquire(alice, leaf)
+	process(l.ID)
 	if err = svc.ReleaseGrant(admin, cid, a.ID, false); !errors.Is(err, resource.ErrDependents) {
 		t.Fatal(err)
 	}
@@ -175,7 +208,14 @@ func exerciseDependencies(t *testing.T, st interface {
 	if get(p.ID).Phase != resource.Deleting || get(a.ID).Phase != resource.Active || get(n.ID).Phase != resource.Active {
 		t.Fatal("membership cleanup crossed scope")
 	}
+	if err = svc.ReleaseGrant(alice, cid, n.ID, false); !errors.Is(err, course.ErrForbidden) {
+		t.Fatal("former member", err)
+	}
 	process(p.ID)
+	check(svc.ReleaseGrant(alice, cid, a.ID, false))
+	process(a.ID)
+	a = acquire(alice, account)
+	process(a.ID)
 	check(svc.SetMyEnrollment(alice, cid, false))
 	if get(a.ID).Phase != resource.Deleting {
 		t.Fatal("personal grant survived withdrawal")
@@ -212,7 +252,7 @@ func exerciseDependencies(t *testing.T, st interface {
 	// and observes the committed dependent. It cannot succeed alongside it.
 	child := makeSet(shared, 1, resource.Bindings{"namespace": ns})
 	result := make(chan error, 1)
-	go func() { result <- svc.ReleaseGrant(admin, cid, n.ID, false) }()
+	go func() { result <- svc.ReleaseGrant(bob, cid, n.ID, false) }()
 	_, acquireErr := svc.AcquireGrant(bob, cid, child)
 	releaseErr := <-result
 	if !(acquireErr == nil && errors.Is(releaseErr, resource.ErrDependents) || errors.Is(acquireErr, resource.ErrPrerequisite) && releaseErr == nil) {
