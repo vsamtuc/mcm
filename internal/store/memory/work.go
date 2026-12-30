@@ -132,3 +132,18 @@ func (s *Store) SaveProgress(ctx context.Context, item resource.Resource) error 
 	r.resources[item.ID] = prev
 	return ctx.Err()
 }
+
+func (s *Store) ExpireGrants(ctx context.Context, now time.Time) error {
+	r := s.resources
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	for id, item := range r.resources {
+		if r.sets[item.ResourceSetID].ExpiredAt(now) && item.DesiredState == resource.Present {
+			r.resources[id] = requestRemoval(item, now)
+		}
+	}
+	return nil
+}

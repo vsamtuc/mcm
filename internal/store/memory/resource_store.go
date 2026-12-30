@@ -111,9 +111,13 @@ func (s *ResourceStore) CreateResourceSet(ctx context.Context, rs resource.Resou
 		if !ok || target.Deleting || target.CourseID != rs.CourseID || !rs.OwnerType.CanUse(target.OwnerType) {
 			return resource.ResourceSet{}, resource.ErrDependency
 		}
+		rs.BoundBy(target)
 		if limit, err := target.OwnerLimit(); err != nil || limit != 1 {
 			return resource.ResourceSet{}, resource.ErrAmbiguous
 		}
+	}
+	if rs.ExpiredAt(now) {
+		return resource.ResourceSet{}, resource.ErrExpired
 	}
 	rs.ID = s.nextSetID
 	s.nextSetID++
@@ -123,9 +127,9 @@ func (s *ResourceStore) CreateResourceSet(ctx context.Context, rs resource.Resou
 		rs.Spec = []byte("{}")
 	}
 
-	rs.Dependencies = maps.Clone(rs.Dependencies)
+	rs = cloneSet(rs)
 	s.sets[rs.ID] = rs
-	rs.Dependencies = maps.Clone(rs.Dependencies)
+	rs = cloneSet(rs)
 	return rs, nil
 }
 
@@ -137,7 +141,7 @@ func (s *ResourceStore) GetResourceSet(ctx context.Context, id int64) (resource.
 	if !ok {
 		return resource.ResourceSet{}, resource.ErrNotFound
 	}
-	rs.Dependencies = maps.Clone(rs.Dependencies)
+	rs = cloneSet(rs)
 	return rs, nil
 }
 
@@ -149,7 +153,7 @@ func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID i
 	for _, rs := range s.sets {
 		if rs.CourseID == courseID {
 			rs.AllocationCount = s.count(rs.ID)
-			rs.Dependencies = maps.Clone(rs.Dependencies)
+			rs = cloneSet(rs)
 			out = append(out, rs)
 		}
 	}
@@ -163,7 +167,7 @@ func (s *ResourceStore) ListResourceSetsByClass(ctx context.Context, resourceCla
 	out := make([]resource.ResourceSet, 0)
 	for _, rs := range s.sets {
 		if rs.ResourceClassID == resourceClassID {
-			rs.Dependencies = maps.Clone(rs.Dependencies)
+			rs = cloneSet(rs)
 			out = append(out, rs)
 		}
 	}
@@ -200,8 +204,9 @@ func (s *ResourceStore) UpdateResourceSet(ctx context.Context, rs resource.Resou
 			}
 		}
 	}
+	rs.ExpiresAt = old.ExpiresAt
 	rs.LastUpdated = time.Now().UTC()
-	rs.Dependencies = maps.Clone(rs.Dependencies)
+	rs = cloneSet(rs)
 	s.sets[rs.ID] = rs
 	return nil
 }
@@ -289,6 +294,9 @@ func (s *ResourceStore) CreateResource(ctx context.Context, r resource.Resource)
 }
 func (s *ResourceStore) createResource(r resource.Resource) (resource.Resource, error) {
 	rs, ok := s.sets[r.ResourceSetID]
+	if rs.ExpiredAt(time.Now()) {
+		return resource.Resource{}, resource.ErrExpired
+	}
 	if rs.Deleting {
 		return resource.Resource{}, resource.ErrSetDeleting
 	}
@@ -415,4 +423,13 @@ func (s *Store) EnsureResourceClass(ctx context.Context, c resource.ResourceClas
 	c.ID = match
 	r.classes[match] = c
 	return nil
+}
+
+func cloneSet(rs resource.ResourceSet) resource.ResourceSet {
+	rs.Dependencies = maps.Clone(rs.Dependencies)
+	if rs.ExpiresAt != nil {
+		end := *rs.ExpiresAt
+		rs.ExpiresAt = &end
+	}
+	return rs
 }

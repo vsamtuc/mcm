@@ -263,6 +263,18 @@ while the grant period remains open. MCM also initiates cleanup when the
 grant expires or the owner loses eligibility. Expiration can coincide with
 the end of a lab or a course and must work without an active user session.
 
+Managers may set an optional RFC 3339 `expires_at` when creating a resource
+set. The UI accepts UTC. The stored deadline is the earliest of that date
+and all prerequisite deadlines. It is fixed at creation and applies to
+every owner, including delegated acquisitions. Without any such deadline
+the set stays open. At the deadline new acquisitions are rejected.
+
+The worker scans for expired grants on startup and during normal queue
+processing. It requests deletion of present grants, preserving retries
+already in progress. Dependents are deleted first. The deadline starts
+cleanup, which can finish later if the provider is unavailable. The set
+remains visible until a manager removes it.
+
 | Event | Intended effect |
 | --- | --- |
 | Grant expires or set is deleted | Stop new acquisitions and reclaim affected allocations. |
@@ -390,7 +402,7 @@ Removing or replacing a member requests deletion of their membership
 grants in the membership transaction. Withdrawal also reclaims personal
 grants. Shared grants survive both events. Disbandment and course deletion
 require outstanding grants in their respective scopes to be released first.
-Real infrastructure drivers, timed expiration and cleanup on course
+Real infrastructure drivers and cleanup on course
 deactivation remain future work.
 
 ## Persistence and deployment

@@ -71,8 +71,9 @@ type TeamInfo struct {
 }
 
 type ResourceSet struct {
-	Dependencies Bindings `json:"dependencies,omitempty"`
-	Deleting     bool     `json:"deleting"`
+	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
+	Dependencies Bindings   `json:"dependencies,omitempty"`
+	Deleting     bool       `json:"deleting"`
 	// AllocationCount is populated by the course list for manager confirmation.
 	AllocationCount int               `json:"-"`
 	ID              int64             `json:"id"`

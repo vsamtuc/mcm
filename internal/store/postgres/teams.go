@@ -200,7 +200,7 @@ func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resourc
 		return resource.Resource{}, err
 	}
 	set := resource.ResourceSet{CourseID: cid, ID: r.ResourceSetID}
-	err = tx.QueryRowContext(ctx, `SELECT spec,owner_type,deleting,`+setBindings+` FROM resource_sets WHERE course_id=$1 AND id=$2 FOR SHARE`, cid, r.ResourceSetID).Scan(&set.Spec, &set.OwnerType, &set.Deleting, bindings{&set.Dependencies})
+	err = tx.QueryRowContext(ctx, `SELECT spec,owner_type,expires_at,deleting,`+setBindings+` FROM resource_sets WHERE course_id=$1 AND id=$2 FOR SHARE`, cid, r.ResourceSetID).Scan(&set.Spec, &set.OwnerType, &set.ExpiresAt, &set.Deleting, bindings{&set.Dependencies})
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.Resource{}, course.ErrForbidden
 	}
@@ -238,6 +238,9 @@ func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resourc
 	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM resources WHERE resource_set_id=$1 AND owner_id=$2 AND COALESCE(team_id,0)=$3`, set.ID, r.OwnerID, r.TeamID).Scan(&used)
 	if err != nil {
 		return resource.Resource{}, err
+	}
+	if set.ExpiredAt(time.Now()) {
+		return resource.Resource{}, resource.ErrExpired
 	}
 	if set.Deleting {
 		return resource.Resource{}, resource.ErrSetDeleting
@@ -278,6 +281,9 @@ func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resourc
 		if err != nil {
 			return resource.Resource{}, err
 		}
+	}
+	if set.ExpiredAt(time.Now()) {
+		return resource.Resource{}, resource.ErrExpired
 	}
 	err = tx.QueryRowContext(ctx, `INSERT INTO resources(id,resource_set_id,resource_class_id,owner_id,spec,phase,next_attempt,team_id)
  SELECT $5,id,resource_class_id,$3,coalesce($4::jsonb,'{}'),COALESCE(NULLIF($6,''),'active'),$7,NULLIF($8::bigint,0) FROM resource_sets WHERE course_id=$1 AND id=$2

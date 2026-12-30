@@ -42,6 +42,7 @@ type WorkStore interface {
 	GetProvisioner(context.Context, int64) (ProvisionerRecord, error)
 	// A zero studentID denotes an authorized course manager.
 	RequestDeletion(ctx context.Context, id, studentID int64, cascade bool) error
+	ExpireGrants(context.Context, time.Time) error
 	DueResources(context.Context, time.Time) ([]Resource, error)
 	WithProvisioner(context.Context, int64, func() error) error
 	SaveProgress(context.Context, Resource) error

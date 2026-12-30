@@ -183,6 +183,12 @@ mcmctl resource create-set 3 1 --provisioner 0 --limit 2 --spec set.json
 mcmctl resource sets 3
 ```
 
+Add `--expires-at 2030-06-30T18:00:00Z` to `resource create-set` to end all
+grants at a shared deadline. Use RFC 3339 with a time zone. The earliest
+prerequisite deadline also applies, even when you omit this option.
+`resource sets` shows the effective deadline in UTC. Expired sets stay
+visible while MCM releases their grants in dependency order.
+
 Omit `--provisioner` to select Null. Omit `--limit` for one allocation per team. Each set has its own limit.
 Use `--spec -` to read JSON from standard input. The demo flag `deferred`
 requests a second step for apply and delete. The schema command also

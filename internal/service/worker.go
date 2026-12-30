@@ -26,7 +26,11 @@ func (s *Service) RunWorkers(ctx context.Context) {
 		case <-ticker.C:
 		case <-s.wake:
 		}
-		jobs, err := s.store.DueResources(ctx, time.Now())
+		now := time.Now()
+		if err := s.store.ExpireGrants(ctx, now); err != nil && ctx.Err() == nil {
+			slog.Error("resource expiration scan failed", "error", err)
+		}
+		jobs, err := s.store.DueResources(ctx, now)
 		if err != nil {
 			if ctx.Err() == nil {
 				slog.Error("resource queue scan failed")
@@ -74,6 +78,9 @@ func (s *Service) ProcessResource(ctx context.Context, id int64) error {
 		r, err := s.store.GetResource(ctx, id)
 		if err != nil {
 			return err
+		}
+		if r.DesiredState == resource.Present && set.ExpiredAt(time.Now()) {
+			return s.store.ExpireGrants(ctx, time.Now())
 		}
 		if r.NextAttempt == nil || r.NextAttempt.After(time.Now()) {
 			return nil

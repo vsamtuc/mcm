@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"maps"
+	"time"
 
 	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/resource"
@@ -116,22 +117,26 @@ func (s *ResourceStore) CreateResourceSet(ctx context.Context, rs resource.Resou
 	// added to existing sets, so cycles cannot be constructed.
 	for _, id := range rs.Dependencies {
 		var target resource.ResourceSet
-		err = tx.QueryRowContext(ctx, "SELECT owner_type,spec FROM resource_sets WHERE course_id=$1 AND id=$2 AND NOT deleting FOR SHARE", rs.CourseID, id).Scan(&target.OwnerType, &target.Spec)
+		err = tx.QueryRowContext(ctx, "SELECT owner_type,spec,expires_at FROM resource_sets WHERE course_id=$1 AND id=$2 AND NOT deleting FOR SHARE", rs.CourseID, id).Scan(&target.OwnerType, &target.Spec, &target.ExpiresAt)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && !rs.OwnerType.CanUse(target.OwnerType) {
 			return resource.ResourceSet{}, resource.ErrDependency
 		}
 		if err != nil {
 			return resource.ResourceSet{}, err
 		}
+		rs.BoundBy(target)
 		if limit, err := target.OwnerLimit(); err != nil || limit != 1 {
 			return resource.ResourceSet{}, resource.ErrAmbiguous
 		}
 	}
+	if rs.ExpiredAt(time.Now()) {
+		return resource.ResourceSet{}, resource.ErrExpired
+	}
 	err = tx.QueryRowContext(ctx, `
-        INSERT INTO resource_sets (course_id, resource_class_id, owner_type, spec, provisioner_id)
-        VALUES ($1, $2, $3, $4, $5)
+        INSERT INTO resource_sets (course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at)
+        VALUES ($1, $2, $3, $4, $5, $6)
         RETURNING id, created_at, last_updated`,
-		rs.CourseID, rs.ResourceClassID, rs.OwnerType, rs.Spec, rs.ProvisionerID,
+		rs.CourseID, rs.ResourceClassID, rs.OwnerType, rs.Spec, rs.ProvisionerID, rs.ExpiresAt,
 	).Scan(&rs.ID, &rs.CreatedAt, &rs.LastUpdated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.ResourceSet{}, resource.ErrNotFound
@@ -150,10 +155,10 @@ func (s *ResourceStore) CreateResourceSet(ctx context.Context, rs resource.Resou
 func (s *ResourceStore) GetResourceSet(ctx context.Context, id int64) (resource.ResourceSet, error) {
 	var rs resource.ResourceSet
 	err := s.db.QueryRowContext(ctx, `
-        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, deleting, created_at, last_updated,`+setBindings+`
+        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`
         FROM resource_sets
         WHERE id = $1`, id,
-	).Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies})
+	).Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.ExpiresAt, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies})
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.ResourceSet{}, resource.ErrNotFound
 	}
@@ -162,7 +167,7 @@ func (s *ResourceStore) GetResourceSet(ctx context.Context, id int64) (resource.
 
 func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID int64) ([]resource.ResourceSet, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, deleting, created_at, last_updated,`+setBindings+`,
+        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`,
         (SELECT count(*) FROM resources r WHERE r.resource_set_id=resource_sets.id)
         FROM resource_sets
         WHERE course_id = $1
@@ -175,7 +180,7 @@ func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID i
 	var out []resource.ResourceSet
 	for rows.Next() {
 		var rs resource.ResourceSet
-		if err := rows.Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies}, &rs.AllocationCount); err != nil {
+		if err := rows.Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.ExpiresAt, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies}, &rs.AllocationCount); err != nil {
 			return nil, err
 		}
 		out = append(out, rs)
@@ -185,7 +190,7 @@ func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID i
 
 func (s *ResourceStore) ListResourceSetsByClass(ctx context.Context, resourceClassID int64) ([]resource.ResourceSet, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, deleting, created_at, last_updated,`+setBindings+`
+        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`
         FROM resource_sets
         WHERE resource_class_id = $1
         ORDER BY id`, resourceClassID)
@@ -197,7 +202,7 @@ func (s *ResourceStore) ListResourceSetsByClass(ctx context.Context, resourceCla
 	var out []resource.ResourceSet
 	for rows.Next() {
 		var rs resource.ResourceSet
-		if err := rows.Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies}); err != nil {
+		if err := rows.Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.ExpiresAt, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies}); err != nil {
 			return nil, err
 		}
 		out = append(out, rs)
@@ -322,7 +327,7 @@ func (s *ResourceStore) CreateResource(ctx context.Context, r resource.Resource)
         INSERT INTO resources (resource_set_id, resource_class_id, owner_id, spec, status)
         SELECT $1, rs.resource_class_id, NULLIF($4::bigint, 0), $2, $3
         FROM resource_sets rs
-        WHERE rs.id = $1 AND NOT rs.deleting AND NOT EXISTS(SELECT FROM set_dependencies WHERE set_id=rs.id) FOR SHARE
+        WHERE rs.id = $1 AND NOT rs.deleting AND (rs.expires_at IS NULL OR rs.expires_at>clock_timestamp()) AND NOT EXISTS(SELECT FROM set_dependencies WHERE set_id=rs.id) FOR SHARE
         RETURNING id, resource_class_id, created_at, last_updated`,
 		r.ResourceSetID, r.Spec, r.Status, r.OwnerID,
 	).Scan(&r.ID, &r.ResourceClassID, &r.CreatedAt, &r.LastUpdated)

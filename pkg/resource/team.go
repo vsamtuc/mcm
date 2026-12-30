@@ -7,6 +7,7 @@ import (
 )
 
 var (
+	ErrExpired       = errors.New("resource set grant period has ended")
 	ErrSetDeleting   = errors.New("resource set is being removed")
 	ErrSetChanged    = errors.New("the number of resources changed. Review the set and confirm removal again")
 	ErrLimit         = errors.New("owner has reached the resource limit for this set")
@@ -34,6 +35,7 @@ func (s ResourceSet) OwnerLimit() (int, error) {
 
 // TeamSet is the public projection of a set. Provider configuration stays private.
 type TeamSet struct {
+	ExpiresAt       *time.Time        `json:"expires_at,omitempty"`
 	Plan            *RemovalPlan      `json:"removal,omitempty"`
 	OwnerType       ResourceOwnerType `json:"owner_type"`
 	Dependencies    Bindings          `json:"dependencies,omitempty"`
@@ -65,4 +67,19 @@ type Removal struct {
 	Cascade      bool
 	Expected     *int
 	ExpectedSets string
+}
+
+func (s ResourceSet) ExpiredAt(now time.Time) bool {
+	return s.ExpiresAt != nil && !now.Before(*s.ExpiresAt)
+}
+
+// BoundBy keeps grant lifetimes nested along every edge of the immutable DAG.
+func (s *ResourceSet) BoundBy(target ResourceSet) {
+	if target.ExpiresAt != nil && (s.ExpiresAt == nil || target.ExpiresAt.Before(*s.ExpiresAt)) {
+		s.ExpiresAt = target.ExpiresAt
+	}
+}
+
+func (s TeamSet) Expired() bool {
+	return s.ExpiresAt != nil && !time.Now().Before(*s.ExpiresAt)
 }

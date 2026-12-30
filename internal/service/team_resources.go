@@ -114,7 +114,7 @@ func (s *Service) teamResources(ctx context.Context, cid int64, teams []course.T
 		}
 		for i, t := range teams {
 			if t.Status == course.Finalized {
-				teams[i].Resources = append(t.Resources, course.TeamResource{Dependencies: set.Dependencies, Bindings: bindings[t.ID], HasDependents: blocked[t.ID], Deleting: set.Deleting, SetID: set.ID, Name: class.Name, IDs: ids[t.ID], Limit: limit, Phases: phases[t.ID]})
+				teams[i].Resources = append(t.Resources, course.TeamResource{ExpiresAt: set.ExpiresAt, Dependencies: set.Dependencies, Bindings: bindings[t.ID], HasDependents: blocked[t.ID], Deleting: set.Deleting, SetID: set.ID, Name: class.Name, IDs: ids[t.ID], Limit: limit, Phases: phases[t.ID]})
 			}
 		}
 	}

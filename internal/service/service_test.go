@@ -363,11 +363,11 @@ func TestResourceOwnerScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	personal, err := svc.CreateResourceSet(ctx, c.ID, class.ID, 0, resource.OwnerTypeStudent, nil, nil)
+	personal, err := svc.CreateResourceSet(ctx, c.ID, class.ID, 0, resource.OwnerTypeStudent, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared, err := svc.CreateResourceSet(ctx, c.ID, class.ID, 0, resource.OwnerTypeTeam, nil, nil)
+	shared, err := svc.CreateResourceSet(ctx, c.ID, class.ID, 0, resource.OwnerTypeTeam, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +497,7 @@ func TestDriverFailureRetainsOwnership(t *testing.T) {
 	if _, err = svc.ChangeTeam(alice, c.ID, course.TeamChange{Action: "ready", TeamID: team.ID}); err != nil {
 		t.Fatal(err)
 	}
-	set, err := svc.CreateResourceSet(ctx, c.ID, 1, 0, resource.OwnerTypeTeam, nil, nil)
+	set, err := svc.CreateResourceSet(ctx, c.ID, 1, 0, resource.OwnerTypeTeam, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

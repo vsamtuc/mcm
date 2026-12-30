@@ -57,7 +57,7 @@ const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
   resource remove-set COURSE SET [--cascade] --yes  (deletes all resources in the set)
   resource schema CLASS set|resource|status
   resource create-set COURSE CLASS [--owner team|student|student-in-team]
-      [--depends NAME=SET]... [--provisioner ID] [--limit N] [--spec FILE|-]
+      [--depends NAME=SET]... [--provisioner ID] [--expires-at RFC3339] [--limit N] [--spec FILE|-]
   team list COURSE [--status forming|pending|finalized|disbanded]
   team get COURSE TEAM
   team create COURSE NAME

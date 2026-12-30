@@ -22,8 +22,8 @@
       <label class="text-sm font-medium">Resource set
         <select name="id" class="select select-bordered w-full mt-1" required>
           <option value="">Choose a set</option>
-          {{range .Sets}}{{if not .Deleting}}
-          <option value="{{.ID}}" {{if eq $.Selected .ID}}selected{{end}}>#{{.ID}} · {{.Name}} {{.Version}} · {{.OwnerType}}{{range $name,$target := .Dependencies}} · {{$name}} #{{$target}}{{end}}</option>
+          {{range .Sets}}{{if and (not .Deleting) (not .Expired)}}
+          <option value="{{.ID}}" {{if eq $.Selected .ID}}selected{{end}}>#{{.ID}} · {{.Name}} {{.Version}} · {{.OwnerType}}{{with .ExpiresAt}} · expires {{.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}{{end}}{{range $name,$target := .Dependencies}} · {{$name}} #{{$target}}{{end}}</option>
           {{end}}{{end}}
         </select>
       </label>

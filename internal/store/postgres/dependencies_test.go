@@ -69,7 +69,7 @@ func exerciseDependencies(t *testing.T, st interface {
 		if owner == member {
 			pid = 1
 		}
-		set, err := svc.CreateResourceSet(admin, cid, 1, pid, owner, map[string]any{"limit": limit}, deps)
+		set, err := svc.CreateResourceSet(admin, cid, 1, pid, owner, map[string]any{"limit": limit}, deps, nil)
 		check(err)
 		return set.ID
 	}
@@ -77,14 +77,14 @@ func exerciseDependencies(t *testing.T, st interface {
 	ns := makeSet(shared, 1, nil)
 	multi := makeSet(shared, 2, nil)
 	for _, bad := range []resource.Bindings{{"bad": ns}, {"namespace": account}, {"namespace": multi}, {"account": ns}, {"namespace": 9999}} {
-		if _, err := svc.CreateResourceSet(admin, cid, 1, 0, member, nil, bad); err == nil {
+		if _, err := svc.CreateResourceSet(admin, cid, 1, 0, member, nil, bad, nil); err == nil {
 			t.Fatal("invalid binding", bad)
 		}
 	}
-	if _, err = svc.CreateResourceSet(admin, newCourse("OTHER"), 1, 0, member, nil, resource.Bindings{"account": account}); !errors.Is(err, resource.ErrDependency) {
+	if _, err = svc.CreateResourceSet(admin, newCourse("OTHER"), 1, 0, member, nil, resource.Bindings{"account": account}, nil); !errors.Is(err, resource.ErrDependency) {
 		t.Fatal(err)
 	}
-	if _, err = svc.CreateResourceSet(admin, cid, 1, 0, shared, nil, resource.Bindings{"account": account}); !errors.Is(err, resource.ErrDependency) {
+	if _, err = svc.CreateResourceSet(admin, cid, 1, 0, shared, nil, resource.Bindings{"account": account}, nil); !errors.Is(err, resource.ErrDependency) {
 		t.Fatal(err)
 	}
 	pod := makeSet(member, 1, resource.Bindings{"account": account, "namespace": ns})
@@ -136,6 +136,51 @@ func exerciseDependencies(t *testing.T, st interface {
 		t.Fatal("pending namespace", err)
 	}
 	process(n.ID)
+	{
+		// Advance only the expiration scan so both stores exercise the exact boundary.
+		end := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
+		timed, err := svc.CreateResourceSet(admin, cid, 1, 0, personal, nil, nil, &end)
+		check(err)
+		later := end.Add(time.Hour)
+		child, err := svc.CreateResourceSet(admin, cid, 1, 1, member, nil, resource.Bindings{"account": timed.ID, "namespace": ns}, &later)
+		check(err)
+		saved, err := st.GetResourceSet(ctx, child.ID)
+		check(err)
+		if saved.ExpiresAt == nil || !saved.ExpiresAt.Equal(end) {
+			t.Fatal("missing prerequisite deadline", saved)
+		}
+		rootGrant := acquire(alice, timed.ID)
+		process(rootGrant.ID)
+		childGrant := acquire(alice, child.ID)
+		check(st.ExpireGrants(ctx, end.Add(-time.Second)))
+		if get(rootGrant.ID).Phase != resource.Active {
+			t.Fatal("premature expiration")
+		}
+		check(st.ExpireGrants(ctx, end))
+		check(st.ExpireGrants(ctx, later))
+		for _, id := range []int64{rootGrant.ID, childGrant.ID} {
+			item := get(id)
+			if item.DesiredState != resource.Absent || item.Generation != 2 || item.Phase != resource.Deleting {
+				t.Fatal("expiration should request cleanup once", item)
+			}
+		}
+		due, err := st.DueResources(ctx, later)
+		check(err)
+		if len(due) != 1 || due[0].ID != childGrant.ID || get(n.ID).Phase != resource.Active {
+			t.Fatal("unexpected cleanup order", due)
+		}
+		for _, id := range []int64{childGrant.ID, rootGrant.ID} {
+			item := get(id)
+			now := time.Now()
+			item.NextAttempt = &now
+			check(st.SaveProgress(ctx, item))
+			process(id)
+			if _, err = st.GetResource(ctx, id); !errors.Is(err, resource.ErrNotFound) {
+				t.Fatal("cleanup failed", err)
+			}
+		}
+		check(svc.RemoveResourceSet(admin, cid, timed.ID, resource.Removal{Cascade: true}))
+	}
 	if _, err = svc.AcquireGrant(bob, cid, pod); !errors.Is(err, resource.ErrPrerequisite) {
 		t.Fatal("used another student's account", err)
 	}

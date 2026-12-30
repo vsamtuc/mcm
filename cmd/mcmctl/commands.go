@@ -111,6 +111,12 @@ func (c *cli) command(a []string) error {
 					default:
 						return errors.New("expected team, student or student-in-team")
 					}
+				case "--expires-at":
+					end, err := time.Parse(time.RFC3339, args[1])
+					if err != nil {
+						return errors.New("expected --expires-at RFC3339")
+					}
+					body["expires_at"] = end.UTC()
 				case "--depends":
 					name, id, ok := strings.Cut(args[1], "=")
 					if !ok || name == "" || !number(id) || deps[name] != 0 {
@@ -135,7 +141,7 @@ func (c *cli) command(a []string) error {
 					}
 					body["provisioner_id"], _ = strconv.ParseInt(args[1], 10, 64)
 				default:
-					return errors.New("expected --owner, --depends, --limit, --spec or --provisioner")
+					return errors.New("expected --expires-at, --owner, --depends, --limit, --spec or --provisioner")
 				}
 			}
 			return c.request("POST", path, body, &resourceSetID{})
@@ -384,13 +390,20 @@ func (c *cli) print(value any) error {
 			}
 		}
 	case *[]resource.TeamSet:
-		fmt.Fprintln(w, "SET ID\tCLASS\tVERSION\tOWNER\tPROVISIONER\tLIMIT\tGRANTS\tSTATE\tDEPENDENCIES\tCASCADE")
+		fmt.Fprintln(w, "SET ID\tCLASS\tVERSION\tOWNER\tPROVISIONER\tLIMIT\tGRANTS\tSTATE\tEXPIRES\tDEPENDENCIES\tCASCADE")
 		for _, item := range *v {
 			count := "-"
 			if item.AllocationCount != nil {
 				count = strconv.Itoa(*item.AllocationCount)
 			}
 			state := "available"
+			expires := "-"
+			if item.ExpiresAt != nil {
+				expires = item.ExpiresAt.UTC().Format(time.RFC3339)
+			}
+			if item.Expired() {
+				state = "expired"
+			}
 			if item.Deleting {
 				state = "removing"
 			}
@@ -398,7 +411,7 @@ func (c *cli) print(value any) error {
 			if item.Plan != nil && len(item.Plan.IDs) > 1 {
 				cascade = fmt.Sprintf("sets %v (%d grants)", item.Plan.IDs, item.Plan.Count)
 			}
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\n", item.ID, clean(item.Name), clean(item.Version), item.OwnerType, item.ProvisionerID, item.Limit, count, state, formatBindings(item.Dependencies), cascade)
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n", item.ID, clean(item.Name), clean(item.Version), item.OwnerType, item.ProvisionerID, item.Limit, count, state, expires, formatBindings(item.Dependencies), cascade)
 		}
 	case *course.Team:
 		printTeams(w, []course.Team{*v})

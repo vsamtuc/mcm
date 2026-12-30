@@ -249,7 +249,7 @@ historical schema fixture from commit `d5c9da7`.
 ## Database migrations
 
 Outside development mode, MCM requires `DATABASE_URL` and a clean schema at
-**version 8**. The application checks this on startup. Run migrations
+**version 9**. The application checks this on startup. Run migrations
 separately using the [Kubernetes job](deploy/kustomize/README.md) or an
 installed golang-migrate CLI against the intended database.
 
@@ -294,6 +294,9 @@ at ID 1 and no demo sets using Null.
 Migration 0008 adds membership ownership and named set and grant bindings.
 Existing grants have no dependencies. Before downgrading, remove dependent
 sets and release student and membership demo grants.
+
+Migration 0009 adds optional resource set expiration. Existing sets stay open.
+Remove sets with deadlines before downgrading to version 8.
 
 Old resources have no recorded owner. Their `owner_id` remains NULL (zero in
 Go) until ownership can be established. The down migration refuses to discard

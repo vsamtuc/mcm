@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"time"
 
 	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/resource"
@@ -116,7 +117,7 @@ type Service interface {
 	// Create a ResourceSet for the given course and resource class.
 	CreateResourceSet(ctx context.Context,
 		courseID int64, rcID, provisionerID int64, ownerType resource.ResourceOwnerType,
-		spec map[string]interface{}, dependencies resource.Bindings) (resource.ResourceSet, error)
+		spec map[string]interface{}, dependencies resource.Bindings, expiresAt *time.Time) (resource.ResourceSet, error)
 
 	AcquireGrant(ctx context.Context, cid, setID int64) (resource.Grant, error)
 	AcquireGrantForStudent(ctx context.Context, cid, setID int64, username string) (resource.Grant, error)

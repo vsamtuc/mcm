@@ -141,6 +141,9 @@ func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resourc
 		}
 	}
 	r.OwnerID, r.TeamID = set.OwnerType.Scope(sid, t.ID)
+	if set.ExpiredAt(time.Now()) {
+		return resource.Resource{}, resource.ErrExpired
+	}
 	if set.Deleting {
 		return resource.Resource{}, resource.ErrSetDeleting
 	}

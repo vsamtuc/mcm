@@ -16,6 +16,7 @@ const (
 
 // TeamResource exposes only identifiers and the class name, never driver credentials.
 type TeamResource struct {
+	ExpiresAt     *time.Time                 `json:"expires_at,omitempty"`
 	Dependencies  map[string]int64           `json:"dependencies,omitempty"`
 	Bindings      map[int64]map[string]int64 `json:"bindings,omitempty"`
 	HasDependents map[int64]bool             `json:"has_dependents,omitempty"`
@@ -291,4 +292,8 @@ func (m TeamChange) Transition(c Course, teams []Team, actor int64, enrolled map
 	slices.Sort(t.Members)
 	slices.Sort(t.Invitations)
 	return t, nil
+}
+
+func (s TeamResource) Expired() bool {
+	return s.ExpiresAt != nil && !time.Now().Before(*s.ExpiresAt)
 }

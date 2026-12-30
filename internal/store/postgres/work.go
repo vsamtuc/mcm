@@ -74,3 +74,13 @@ func (s *Store) WithProvisioner(ctx context.Context, id int64, fn func() error) 
 	}()
 	return fn()
 }
+
+// A dependent expires no later than its prerequisites. Mark the whole
+// expired subgraph atomically and let DueResources order the deletes.
+func (s *Store) ExpireGrants(ctx context.Context, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE resources r SET desired_state='absent',
+ phase='deleting',generation=r.generation+1,next_attempt=$1,last_updated=$1
+ FROM resource_sets s WHERE s.id=r.resource_set_id AND s.expires_at <= $1
+ AND r.desired_state='present'`, now)
+	return err
+}

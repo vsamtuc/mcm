@@ -168,7 +168,7 @@ func (h *coursePageHandler) teamPage(w http.ResponseWriter, r *http.Request, cid
 
 func teamConflict(err error) bool {
 	return errors.Is(err, resource.ErrPrerequisite) || errors.Is(err, resource.ErrAmbiguous) || errors.Is(err, resource.ErrDependents) || errors.Is(err, resource.ErrDependentSets) ||
-		errors.Is(err, resource.ErrSetDeleting) || errors.Is(err, resource.ErrSetChanged) || errors.Is(err, resource.ErrLimit) || errors.Is(err, resource.ErrUnavailable) || errors.Is(err, resource.ErrRelease) || errors.Is(err, resource.ErrProvision) || errors.Is(err, course.ErrTeamUsername) || errors.Is(err, course.ErrTeamState) ||
+		errors.Is(err, resource.ErrExpired) || errors.Is(err, resource.ErrSetDeleting) || errors.Is(err, resource.ErrSetChanged) || errors.Is(err, resource.ErrLimit) || errors.Is(err, resource.ErrUnavailable) || errors.Is(err, resource.ErrRelease) || errors.Is(err, resource.ErrProvision) || errors.Is(err, course.ErrTeamUsername) || errors.Is(err, course.ErrTeamState) ||
 		errors.Is(err, course.ErrTeamWithdrawal) || errors.Is(err, course.ErrFinalizedOnly) ||
 		errors.Is(err, course.ErrTeamRange) ||
 		errors.Is(err, course.ErrTeamResources) ||

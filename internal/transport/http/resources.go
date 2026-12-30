@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/resource"
@@ -96,7 +97,7 @@ func (h *coursePageHandler) teamSets(ctx context.Context, cid int64) ([]resource
 					p := resource.Plan(set.ID, sets)
 					plan = &p
 				}
-				result = append(result, resource.TeamSet{OwnerType: set.OwnerType, Plan: plan, Dependencies: set.Dependencies, ProvisionerID: set.ProvisionerID, Deleting: set.Deleting, AllocationCount: count, ID: set.ID, ClassID: class.ID, Name: class.Name, Version: class.Version, Limit: limit})
+				result = append(result, resource.TeamSet{ExpiresAt: set.ExpiresAt, OwnerType: set.OwnerType, Plan: plan, Dependencies: set.Dependencies, ProvisionerID: set.ProvisionerID, Deleting: set.Deleting, AllocationCount: count, ID: set.ID, ClassID: class.ID, Name: class.Name, Version: class.Version, Limit: limit})
 				break
 			}
 		}
@@ -106,6 +107,7 @@ func (h *coursePageHandler) teamSets(ctx context.Context, cid int64) ([]resource
 
 func (h *coursePageHandler) createTeamSet(w http.ResponseWriter, r *http.Request, cid int64) {
 	var in struct {
+		ExpiresAt     *time.Time                 `json:"expires_at"`
 		OwnerType     resource.ResourceOwnerType `json:"owner_type"`
 		Dependencies  resource.Bindings          `json:"dependencies,omitempty"`
 		ClassID       int64                      `json:"class_id"`
@@ -136,6 +138,14 @@ func (h *coursePageHandler) createTeamSet(w http.ResponseWriter, r *http.Request
 		if e != nil {
 			writeError(w, 400, "invalid limit")
 			return
+		}
+		if raw := r.PostFormValue("expires_at"); raw != "" {
+			end, err := time.Parse(deadlineLayout, raw)
+			if err != nil {
+				writeError(w, 400, "invalid UTC expiration")
+				return
+			}
+			in.ExpiresAt = &end
 		}
 		in.Limit = &limit
 		in.Spec = json.RawMessage(r.PostFormValue("spec"))
@@ -172,7 +182,7 @@ func (h *coursePageHandler) createTeamSet(w http.ResponseWriter, r *http.Request
 	if in.OwnerType == "" {
 		in.OwnerType = resource.OwnerTypeTeam
 	}
-	set, err := h.service.CreateResourceSet(r.Context(), cid, in.ClassID, in.ProvisionerID, in.OwnerType, spec, in.Dependencies)
+	set, err := h.service.CreateResourceSet(r.Context(), cid, in.ClassID, in.ProvisionerID, in.OwnerType, spec, in.Dependencies, in.ExpiresAt)
 	if err != nil {
 		handleCourseError(w, err)
 		return

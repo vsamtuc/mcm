@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
@@ -238,7 +239,7 @@ func (s *Service) ListResourcesBySet(ctx context.Context, resourceSetID int64) (
 	return s.store.ListResourcesBySet(ctx, resourceSetID)
 }
 
-func (s *Service) CreateResourceSet(ctx context.Context, courseID int64, rcID, provisionerID int64, ownerType resource.ResourceOwnerType, spec map[string]interface{}, deps resource.Bindings) (resource.ResourceSet, error) {
+func (s *Service) CreateResourceSet(ctx context.Context, courseID int64, rcID, provisionerID int64, ownerType resource.ResourceOwnerType, spec map[string]interface{}, deps resource.Bindings, expiresAt *time.Time) (resource.ResourceSet, error) {
 	if err := s.requireCourseManager(ctx, courseID); err != nil {
 		return resource.ResourceSet{}, err
 	}
@@ -250,6 +251,7 @@ func (s *Service) CreateResourceSet(ctx context.Context, courseID int64, rcID, p
 		CourseID:        courseID,
 		ResourceClassID: rcID,
 		Dependencies:    deps,
+		ExpiresAt:       expiresAt,
 		OwnerType:       ownerType,
 		Spec:            specRaw,
 	}
