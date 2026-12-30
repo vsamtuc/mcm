@@ -14,6 +14,7 @@ import (
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/greet"
+	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
 type navLink struct {
@@ -52,6 +53,7 @@ func buildMenu(user *auth.User) []navLink {
 	links := []navLink{
 		{Label: "Dashboard", Href: "/"},
 		{Label: "Courses", Href: "/courses", AllowedRoles: []string{"professor"}},
+		{Label: "Provisioners", Href: "/provisioners", AllowedRoles: []string{"admin"}},
 		{Label: "Enroll", Href: "/enroll", AllowedRoles: []string{"student"}},
 	}
 	visible := make([]navLink, 0, len(links))
@@ -149,6 +151,8 @@ func NewMux(schemaReady func() bool, appSvc application.Service, authCfg AuthCon
 	})
 	registerEnrollmentRoutes(mux, uiCourses)
 	registerTeamRoutes(mux, uiCourses)
+	registerResourceRoutes(mux, uiCourses)
+	registerProvisionerRoutes(mux, uiCourses)
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case LoginPath, LogoutPath, CallbackPath, "/readyz", "/livez":
@@ -669,7 +673,7 @@ func handleCourseError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusOK, nil)
 	case teamConflict(err), errors.Is(err, course.ErrEnrollmentClosed), errors.Is(err, course.ErrDuplicateCode):
 		writeError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, course.ErrTeamMissing), errors.Is(err, course.ErrNotFound):
+	case errors.Is(err, resource.ErrNotFound), errors.Is(err, course.ErrTeamMissing), errors.Is(err, course.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, course.ErrUnauthenticated):
 		writeError(w, http.StatusUnauthorized, err.Error())

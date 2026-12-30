@@ -80,9 +80,10 @@ func (c *cli) teams(args []string) error {
 			}
 			m.SetID, _ = strconv.ParseInt(args[3], 10, 64)
 		case "release":
-			if len(args) != 5 || !number(args[3]) || args[4] != "--yes" {
+			if len(args) < 4 || !number(args[3]) || !confirmed(args[4:]) {
 				return errors.New("use team release COURSE TEAM RESOURCE --yes")
 			}
+			m.Cascade = len(args) == 6
 			m.ResourceID, _ = strconv.ParseInt(args[3], 10, 64)
 		case "disband":
 			if len(args) != 4 || args[3] != "--yes" {
@@ -100,7 +101,13 @@ func printTeams(w io.Writer, teams []course.Team) {
 	for _, t := range teams {
 		fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%v\t%v\t%v\n", t.ID, t.CourseID, clean(t.Name), t.Status, t.Ready, t.Members, t.Invitations)
 		for _, rs := range t.Resources {
-			fmt.Fprintf(w, "  Set %d · %s · allocated IDs %v\n", rs.SetID, clean(rs.Name), rs.IDs)
+			fmt.Fprintf(w, "  Set %d · %s · %d/%d allocated\n", rs.SetID, clean(rs.Name), len(rs.IDs), rs.Limit)
+			if rs.Deleting {
+				fmt.Fprintln(w, "    Removal in progress")
+			}
+			for _, id := range rs.IDs {
+				fmt.Fprintf(w, "    Resource %d · %s\n", id, clean(rs.Phases[id]))
+			}
 		}
 	}
 }

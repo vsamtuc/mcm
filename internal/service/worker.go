@@ -1,0 +1,146 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/vsamtuc/mcm/pkg/resource"
+)
+
+// RunWorkers is owned by App. Wakeups reduce latency. The periodic database
+// scan recovers interrupted work and work submitted on other replicas.
+func (s *Service) RunWorkers(ctx context.Context) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	slots := make(chan struct{}, 8)
+	s.notify()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-s.wake:
+		}
+		jobs, err := s.store.DueResources(ctx, time.Now())
+		if err != nil {
+			if ctx.Err() == nil {
+				slog.Error("resource queue scan failed")
+			}
+			continue
+		}
+		for _, job := range jobs {
+			select {
+			case slots <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() { <-slots }()
+				op, cancel := context.WithTimeout(ctx, time.Minute)
+				defer cancel()
+				if err := s.ProcessResource(op, job.ID); err != nil && !errors.Is(err, resource.ErrNotFound) && ctx.Err() == nil {
+					slog.Error("resource operation failed", "resource_id", job.ID)
+				}
+			}()
+		}
+	}
+}
+func (s *Service) notify() {
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+// ProcessResource re-reads the intent after acquiring the provisioner lock.
+// A stale queue entry cannot replay a completed operation.
+func (s *Service) ProcessResource(ctx context.Context, id int64) error {
+	item, err := s.store.GetResource(ctx, id)
+	if err != nil {
+		return err
+	}
+	set, err := s.store.GetResourceSet(ctx, item.ResourceSetID)
+	if err != nil {
+		return err
+	}
+	return s.store.WithProvisioner(ctx, set.ProvisionerID, func() error {
+		r, err := s.store.GetResource(ctx, id)
+		if err != nil {
+			return err
+		}
+		if r.NextAttempt == nil || r.NextAttempt.After(time.Now()) {
+			return nil
+		}
+		// A queued job may predate a cascading release. Never invoke
+		// Delete until the last dependent has actually disappeared.
+		if r.DesiredState == resource.Absent && r.HasDependents {
+			return nil
+		}
+		deps := map[string]resource.Resource{}
+		for name, target := range r.Dependencies {
+			dep, err := s.store.GetResource(ctx, target)
+			if err != nil || dep.ResourceSetID != set.Dependencies[name] || r.DesiredState == resource.Present && (dep.Phase != resource.Active || dep.DesiredState != resource.Present) {
+				return s.retry(ctx, r)
+			}
+			deps[name] = dep
+		}
+		if len(deps) != len(set.Dependencies) {
+			return s.retry(ctx, r)
+		}
+		d, err := s.driverFor(ctx, set)
+		if err != nil {
+			return s.retry(ctx, r)
+		}
+		p, err := s.store.GetProvisioner(ctx, set.ProvisionerID)
+		if err != nil {
+			return s.retry(ctx, r)
+		}
+		result, err := s.drivers.Invoke(ctx, d, p, r, deps)
+		if err != nil {
+			return s.retry(ctx, r)
+		}
+		r.Status = result.Status
+		r.NextAttempt = nil
+		if result.RequeueAfter > 0 {
+			next := time.Now().Add(result.RequeueAfter)
+			r.NextAttempt = &next
+		}
+		switch {
+		case r.DesiredState == resource.Absent && result.Completed:
+			err = s.store.DeleteResource(ctx, r.ID)
+			if err == nil {
+				s.notify()
+			}
+			return err
+		case r.DesiredState == resource.Absent:
+			r.Phase = resource.Deleting
+		case result.Completed:
+			r.Phase = resource.Active
+		default:
+			r.Phase = resource.Applying
+		}
+		if err = s.store.SaveProgress(ctx, r); err == nil {
+			s.notify()
+		}
+		return err
+	})
+}
+func (s *Service) retry(ctx context.Context, r resource.Resource) error {
+	next := time.Now().Add(10 * time.Second)
+	r.NextAttempt = &next
+	r.Phase = resource.Failed
+	if err := s.store.SaveProgress(ctx, r); err != nil {
+		return err
+	}
+	if r.DesiredState == resource.Absent {
+		return resource.ErrRelease
+	}
+	return resource.ErrProvision
+}

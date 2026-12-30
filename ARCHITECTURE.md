@@ -141,45 +141,251 @@ access when membership changes.
 
 ## Resources and drivers
 
-| Concept | Meaning | Example |
+MCM automates repeated grants to students and teams. Infrastructure
+administrators set up the underlying services independently. For example,
+an administrator supplies a PostgreSQL server and MCM grants each team a
+database on that server.
+
+The following sections describe the agreed design. See
+[Current implementation](#current-implementation) for what works today.
+
+### Types and responsibilities
+
+| Concept | Responsibility | Example |
 | --- | --- | --- |
-| Resource class | A versioned type supported by a driver | DNS record |
-| Resource set | One course's configuration for a class and owner type | One name per team under a course domain |
-| Resource | An instance belonging to an owner in that set | A single team's DNS record |
+| Provisioner type | Defines the connection configuration that compatible drivers understand | Kubernetes |
+| Provisioner | Identifies an existing target and how MCM authenticates to it | Teaching cluster |
+| Resource class | Names and versions a kind of grant | Kubernetes namespace v1 |
+| Driver | Implements a resource class for compatible provisioner types | Go code that renders, applies and deletes namespace manifests |
+| Resource set | Defines what a course offers, to which owner type, through which class and provisioner | A namespace per finalized team |
+| Resource | Records one grant to a specific owner in a set | Team 17's namespace |
 
-The set supplies the owner type. An owner ID alone is ambiguous because
-student, team and course IDs can overlap. A student in a team needs a
-membership identity. Define its lifecycle on team changes before enabling
-that allocation mode. A student can allocate a team resource only when enrolled and assigned to
-exactly one finalized team in the course. Release is restricted to managers.
-The JSON `spec` holds desired configuration and
-`status` holds observed state. Treat both as driver-specific data.
+Administrators manage provisioners independently of courses. Several courses
+can share a provisioner. Namespace, volume claim and network policy drivers
+can all use the same Kubernetes provisioner. A driver can also work with
+several clusters. Deleting a course leaves the provisioner and its underlying
+infrastructure intact.
 
-### Planned driver boundary
+A provisioner's JSON configuration is sensitive. Prefer secret references.
+Permission to select a provisioner for a course does not grant access to its
+credentials. Keep credentials out of generated resource specifications,
+client-visible status, logs and errors.
 
-MCM will select an **in-process driver** for each resource class. At startup
-drivers declare supported classes and versions. MCM should synchronize these
-with persisted classes without changing existing IDs. Clients discover
-classes through the listing API. The initial implementation can register Go
-packages at startup. There is no driver registry or provisioning loop yet.
+### From set configuration to a grant
 
-1. The service checks the caller, course, membership and requested ownership.
-2. The driver validates the set and instance specifications for its class.
-3. MCM persists the request. The driver creates or reconciles the external
-   object and reports status. Use a stable resource identity so retries do
-   not duplicate infrastructure.
-4. For release, retain enough state to retry cleanup until the driver confirms
-   deletion. Course and team deletion must account for pending cleanup.
+A course manager supplies a JSON object as the resource set's `spec`.
+It seeds individual grants. The set has no independent provisioning lifecycle
+and needs no `status`.
 
-A driver can call a provider API directly, manage local state or delegate to
-a Kubernetes operator. Kubernetes is also a deployment option for MCM itself.
-These are independent decisions. Start with a test driver before choosing
-the first provider. Retry scheduling, credential handling and the precise Go
-interface remain open.
+On explicit acquisition, MCM checks eligibility and supplies the driver
+with the set spec and the relevant course, student and team information.
+The driver generates the resource's `spec`, a JSON object that MCM persists
+with the grant. The driver reports the outcome in a separate JSON
+`status` object.
 
-Today the resource service manages database records only. Deleting a record
-does not clean up external infrastructure. Keep resource operations internal
-until caller-specific access, owner validation and cleanup are complete.
+For example, a namespace set might supply `{"prefix":"cs101"}`. For team 17,
+the driver could generate `{"name":"cs101-team-17"}`, render a YAML manifest
+from a template and apply it to the selected cluster. Once the object exists
+in the Kubernetes API, the driver can report `{"phase":"Applied"}`.
+Other drivers can use their provider's API directly.
+
+### JSON Schema and validation
+
+JSON Schema Draft 2020-12 is the contract shared by the API, UI and
+`mcmctl`. Provisioner types define schemas for their configuration. Resource
+drivers publish versioned schemas for set specs, generated resource specs
+and status. Include field descriptions, constraints and examples.
+
+Prefer generating schemas from annotated Go structs. Driver authors can
+extend the generated schema or supply a handwritten one. If descriptions
+come from Go source comments, extract them at build time. The server
+compiles the schemas with a JSON Schema validator and validates submitted
+JSON before decoding it into driver types. Drivers can perform additional
+semantic checks. Apply defaults explicitly when needed.
+
+Expose the schemas through the API so the UI can build forms and CLI users
+can inspect field documentation, export schemas for an editor, validate
+JSON and submit it from files or standard input. The server always
+validates submissions, including those checked by a client.
+
+### Ownership and dependencies
+
+The driver declares named inputs in `ResourceClass.Dependencies`. Each
+input specifies the prerequisite class, exact version, owner type and
+whether a set must bind it. A set binds each name to one existing set in
+the same course. For example, `{"account":14,"namespace":22}` directs a
+membership grant to use a student's account and their team's namespace.
+The sets can have different provisioners.
+
+| Grant owner | Identity within course | Allowed prerequisite owners |
+| --- | --- | --- |
+| Student | Student ID | Same student |
+| Team | Finalized team ID | Same team |
+| StudentInTeam | Student ID and finalized team ID | Same student, same team, same membership |
+
+A shared grant cannot depend on the personal account of whoever requested
+it. Every prerequisite set has a limit of one per owner. The dependent set
+can allow several grants unless it also serves as a prerequisite. MCM
+rejects unknown names, missing required inputs, mismatched types, sets
+pending removal and cross-course references. Bindings are immutable. Since
+a new set can reference only existing sets, the graph is acyclic by
+construction. Class definitions themselves can refer to their own type.
+
+Acquisition is explicit. Under the course lock, MCM verifies enrollment
+and any required finalized membership, resolves each bound input to one
+active grant with the correct owner, and saves the exact grant IDs with
+the dependent. `BuildSpec` receives the named grant snapshots. On each
+`Apply` or `Delete`, the worker reads the same grants by ID, including
+their spec and latest driver status. No dependency conveys provisioner
+credentials. The public grant view contains IDs, bindings and phase.
+
+Ordinary release refuses a grant with dependents. Explicit cascade marks
+the entire dependent subtree for deletion atomically. The worker skips
+each prerequisite until its last dependent has completed deletion, even
+across provisioners, retries and restarts. A grant cascade leaves the
+sets available for reacquisition. A set cascade also closes and removes
+the dependent sets. Neither follows edges upstream to unrelated prerequisites.
+
+### Grant periods and reclamation
+
+Manual release ends an allocation. An eligible owner can request another
+while the grant period remains open. MCM also initiates cleanup when the
+grant expires or the owner loses eligibility. Expiration can coincide with
+the end of a lab or a course and must work without an active user session.
+
+| Event | Intended effect |
+| --- | --- |
+| Grant expires or set is deleted | Stop new acquisitions and reclaim affected allocations. |
+| Member leaves or is replaced | Revoke that member's access and release membership-specific grants. Preserve the team's shared grants. |
+| Student drops the course | Reclaim their course-specific personal and membership grants and revoke shared access. |
+| Team is disbanded | Reclaim the team's grants and those tied to its memberships. |
+| Course is deleted | Reclaim all grants in the course before completing deletion. |
+
+Preserve the identities, dependency information and configuration needed
+for cleanup until the driver confirms deletion. Database cascades must
+never erase that information while cleanup is outstanding.
+
+### Shared asynchronous reconciliation
+
+MCM owns one scheduling engine across resource classes. It persists work,
+checks dependencies, schedules expiration and retries, and recovers
+interrupted operations after restart. Multiple workers can process
+independent grants concurrently. Serialize conflicting operations on the
+same grant across replicas and keep provider calls outside database
+transactions.
+
+The API records a request before acknowledging it. A worker invokes the
+appropriate driver with a stable resource identity, the desired operation,
+the resource and its provisioner. The driver performs an idempotent step
+and returns status. It can request a later check when an operation is
+incomplete. The engine persists the result and schedules any further work.
+
+**For Kubernetes, MCM manages the manifest.** A volume claim is `Applied`
+when its object is present in the Kubernetes API. MCM does not wait for
+the claim to bind or track volume health. After a successful apply, no
+periodic check is required. On release, `DeletionPending` indicates that
+deletion has been requested. The driver confirms `Deleted` when the object
+is absent, including when a previous attempt already removed it.
+
+New requests, specification changes, eligibility changes and deadlines
+trigger work. Drivers that need periodic checks can request them. A driver
+with a provider event source can notify the shared scheduler that a
+resource needs attention.
+
+### Open policy questions
+
+- Should course deactivation suspend access or trigger reclamation?
+- Who may manually release shared grants, and when may a manual release
+  cascade to dependents?
+- How should acquisition handle a missing or pending prerequisite, and
+  how should it select among multiple eligible instances?
+- Can students supply acquisition parameters? How should changes to a
+  set's seed spec propagate to existing grants?
+
+### Current implementation
+
+The [in-process driver registry](internal/driver/registry.go) maps each class
+name and version to a Go driver. Startup synchronizes descriptions and
+creates missing classes before readiness. Existing IDs and retired versions
+are preserved. Ambiguous registrations fail startup. PostgreSQL serializes
+class registration across replicas. The discovery API lists supported versions.
+
+The [driver contract](internal/driver/contract.go) requires stateless,
+concurrency-safe implementations. `ValidateSet` and `BuildSpec` are pure.
+After authorization and capacity checks, the store reserves an ID under
+the course lock. The service builds and validates the spec using a snapshot
+of the owner and course. For team grants, `TeamInfo.Members` contains
+each current member's student ID and username in student ID order. The
+snapshot excludes invitations. Later changes to team membership do not
+rewrite the generated spec. The transaction persists the grant and schedules
+it before any external operation. All retries and deletion use that same
+spec and ID.
+
+MCM persists one generic `ProvisionerRecord` containing an ID, name,
+type and JSON spec. Each [provisioner factory](internal/driver/provisioner.go)
+declares its type and JSON Schema. MCM compiles that schema at startup,
+validates configuration and calls the factory's `New` on first use. The
+factory owns initialization. A runtime `Provisioner` exposes `ID`, `Name`,
+`Type` and `Health`. Its concrete implementation owns transient state.
+
+All compatible drivers in a process share the instance for a given ID.
+MCM serializes driver calls, health checks and replacement for that ID.
+Provisioners need no internal synchronization. A driver may use the
+instance only for the duration of its call. Different provisioners can
+run concurrently.
+
+When a name or spec changes, MCM replaces the instance on its next use.
+A type change requires a new identity. A provisioner can implement
+`io.Closer` to free local resources on replacement or shutdown. Shutdown
+drains workers and closes provisioners before closing the database.
+Closing a provisioner leaves external infrastructure and grants intact.
+
+The [worker pool](internal/service/worker.go) wakes on local requests and
+checks for due work once per second. PostgreSQL workers hold a session
+advisory lock per provisioner during each operation, outside transactions.
+This requires session affinity. Each worker rereads the desired state
+under the lock. A concurrent release increments the grant generation,
+so a late apply result cannot cancel deletion. Waiting between steps
+holds no provisioner lock.
+
+| Driver outcome | MCM action |
+| --- | --- |
+| Completed apply | Mark active. Only schedule another check if requested. |
+| Incomplete apply or delete | Persist status and retry after the positive delay specified by the driver. |
+| Error or invalid result | Preserve the last valid driver status, mark failed and retry after ten seconds. |
+| Completed delete | Remove the grant and free capacity. |
+
+Every set references one provisioner. The [Null factory](internal/driver/null.go)
+supplies a single read-only instance with ID 0, type `null` and spec `{}`.
+A class that needs no external service declares compatibility with `null`.
+Omitting the ID selects 0 and goes through the same compatibility checks,
+factory and worker path as an explicit selection. Existing demo sets retain
+their original binding to ID 1.
+
+Admins manage provisioners and request health checks through the UI,
+API or CLI. Course managers see compatible IDs, names and types when
+creating a set. A set keeps its binding through final grant deletion.
+The database blocks removal of any provisioner still referenced by a set.
+Health checks run on demand and have no effect on existing grants.
+
+The [demo driver](internal/driver/demo.go) simulates all three grant types with
+either Null or a demo provisioner. Managers configure sets and request release. Outstanding
+grants block disbandment and course deletion. MCM exposes the phase and
+allocation IDs separately from private driver data. The registry compiles
+the three JSON Schemas at startup and the API exposes them for inspection.
+
+Set removal locks the course, checks the set IDs and total grant count
+confirmed by the manager in the UI, and closes the affected sets to new
+acquisitions. Existing deletion retries retain their schedules. Empty
+sets disappear once their last dependent set is gone. Foreign keys
+protect the concrete grants and set references during cleanup.
+
+Removing or replacing a member requests deletion of their membership
+grants in the membership transaction. Withdrawal also reclaims personal
+grants. Shared grants survive both events. Disbandment and course deletion
+require outstanding grants in their respective scopes to be released first.
+Real infrastructure drivers, timed expiration and cleanup on course
+deactivation remain future work.
 
 ## Persistence and deployment
 

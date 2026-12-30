@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vsamtuc/mcm/internal/driver"
 	"github.com/vsamtuc/mcm/pkg/application"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
@@ -16,6 +17,8 @@ import (
 type Service struct {
 	store     store.Store
 	directory application.RoleDirectory
+	drivers   *driver.Registry
+	wake      chan struct{}
 }
 
 // New creates a Service backed by the provided store implementation.
@@ -24,6 +27,13 @@ func New(store store.Store) *Service {
 		panic("store is nil")
 	}
 	return &Service{store: store}
+}
+
+func NewWithDrivers(st store.Store, directory application.RoleDirectory, drivers *driver.Registry) *Service {
+	svc := NewWithDirectory(st, directory)
+	svc.drivers = drivers
+	svc.wake = make(chan struct{}, 1)
+	return svc
 }
 
 // EnsureProfile is idempotent, including concurrent first requests.

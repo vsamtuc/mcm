@@ -5,58 +5,36 @@ import (
 	"time"
 )
 
-/*
-	The MCM application supports resource management for students and teams.
-	There are three entities involved:
-	ResourceClass, ResourceSet and Resource.
+// ProvisionerRecord is the durable part of an infrastructure target. Never return
+// its configuration in class discovery, resource status or course responses.
+type ProvisionerRecord struct {
+	ID   int64
+	Name string
+	Type string
+	Spec json.RawMessage `json:"-"`
+}
 
-	A ResourceClass defines the type of resource, e.g., "K8s namespace Instance",
-	"Storage Bucket", "DNS name", etc.
+type DesiredState string
+type Phase string
 
-	Each ResourceSet is associated with a ResourceClass, and defines a set of resources
-	of that class. For example, a ResourceSet of class "K8s namespace Instance" might
-	define a set of namespaces for a particular course.
-	Each ResourceSet is associated with a single Course. A Course may have multiple
-	ResourceSets of different classes, or even multiple ResourceSets of the same class.
-
-	At the storage layer, we store the ResourceSet metadata, which consists of:
-	- ResourceSet ID
-	- Course ID
-	- ResourceClass ID
-	- A "spec" JSON object which contains configuration parameters for the ResourceSet
-	(e.g., size, region, etc.)
-	- A "status" JSON object which contains the current status of the ResourceSet
-	(e.g., provisioning status, error messages, etc.)
-
-	A Resource represents a single instance of a resource in a ResourceSet. For example,
-	a Resource of class "K8s namespace Instance" might represent a single namespace
-	created for a student or team.
-
-	Each resource is associated with either:
-	- the Course itself,
-	- a Student,
-	- a Team,
-	- a Student as member of a team.
-
-	At the storage layer, we store the resource metadata, which consists of:
-	- Resource ID
-	- ResourceSet ID
-	- ResourceClass ID
-	- Owner ID (interpreted using the owner type of the set)
-	- The "spec" of the resource, which is a JSON blob that contains the details
-	  of the resource (e.g., namespace name, bucket name, etc.)
-	- The "status" of the resource, which is a JSON blob that contains the current
-	  status of the resource (e.g., provisioned, failed, etc.)
-
-	MCM will register an in-process driver for each resource class.
-	Drivers may use provider APIs or delegate to operators. See ARCHITECTURE.md.
-*/
+const (
+	Present  DesiredState = "present"
+	Absent   DesiredState = "absent"
+	Pending  Phase        = "pending"
+	Applying Phase        = "applying"
+	Active   Phase        = "active"
+	Deleting Phase        = "deleting"
+	Failed   Phase        = "failed"
+)
 
 type ResourceClass struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	Version     string `json:"version"`
-	Description string `json:"description"`
+	Dependencies     map[string]DependencyType `json:"dependencies,omitempty"`
+	ProvisionerTypes []string                  `json:"provisioner_types,omitempty"`
+	OwnerTypes       []ResourceOwnerType       `json:"owner_types,omitempty"`
+	ID               int64                     `json:"id"`
+	Name             string                    `json:"name"`
+	Version          string                    `json:"version"`
+	Description      string                    `json:"description"`
 }
 
 type CreateResourceClassInput struct {
@@ -78,20 +56,47 @@ const (
 	OwnerTypeStudentInTeam ResourceOwnerType = "StudentInTeam"
 )
 
+// StudentInfo is the student identity available during spec generation.
+type StudentInfo struct {
+	ID       int64
+	Username string
+}
+
+// TeamInfo captures membership at acquisition, ordered by student ID.
+// Subsequent membership changes do not mutate a generated specification.
+type TeamInfo struct {
+	ID      int64
+	Name    string
+	Members []StudentInfo
+}
+
 type ResourceSet struct {
+	Dependencies Bindings `json:"dependencies,omitempty"`
+	Deleting     bool     `json:"deleting"`
+	// AllocationCount is populated by the course list for manager confirmation.
+	AllocationCount int               `json:"-"`
 	ID              int64             `json:"id"`
 	CourseID        int64             `json:"course_id"`
 	ResourceClassID int64             `json:"resource_class_id"`
 	OwnerType       ResourceOwnerType `json:"owner_type"`
 	Spec            json.RawMessage   `json:"spec"`
-	Status          json.RawMessage   `json:"status"`
+	ProvisionerID   int64             `json:"provisioner_id"`
 
 	// some extra metadata
 	CreatedAt   time.Time `json:"created_at"`
 	LastUpdated time.Time `json:"last_updated"`
 }
 
+// Resource is a persistent grant. Phase belongs to MCM. Status belongs to
+// the driver. A nil NextAttempt means no scheduled work.
 type Resource struct {
+	TeamID          int64           `json:"team_id,omitempty"`
+	HasDependents   bool            `json:"-"`
+	Dependencies    Bindings        `json:"dependencies,omitempty"`
+	DesiredState    DesiredState    `json:"desired_state"`
+	Phase           Phase           `json:"phase"`
+	Generation      int64           `json:"generation"`
+	NextAttempt     *time.Time      `json:"-"`
 	ID              int64           `json:"id"`
 	ResourceSetID   int64           `json:"resource_set_id"`
 	ResourceClassID int64           `json:"resource_class_id"`
@@ -102,4 +107,10 @@ type Resource struct {
 	// some extra metadata
 	CreatedAt   time.Time `json:"created_at"`
 	LastUpdated time.Time `json:"last_updated"`
+}
+
+type Schemas struct {
+	SetSpec        json.RawMessage `json:"set_spec"`
+	ResourceSpec   json.RawMessage `json:"resource_spec"`
+	ResourceStatus json.RawMessage `json:"resource_status"`
 }

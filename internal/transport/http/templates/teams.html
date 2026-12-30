@@ -13,6 +13,41 @@
 
   </div>
   {{if .Error}}<div role="alert" class="alert alert-error">{{.Error}}</div>{{end}}
+  {{if .Personal}}
+  <article id="personal" class="bg-base-100 shadow-sm rounded-box p-6 space-y-4">
+    <h2 class="text-xl font-semibold">Student and membership resources</h2>
+    {{range .Personal}}
+    <div class="space-y-2 border-t border-base-300 pt-3">
+      <strong>Set #{{.ID}} · {{.Name}} · {{.OwnerType}}</strong>
+      {{range $name,$id := .Dependencies}}<span>{{$name}} · Set #{{$id}}</span>{{end}}
+      {{if .Deleting}}<p>Removal in progress</p>
+      {{else if $.Student}}
+        {{if .NeedsTeam}}<p>Join a finalized team first.</p>
+        {{else if .Missing}}<p>Acquire and wait for active grants in sets {{.Missing}} first.</p>
+        {{else if lt (len .Grants) .Limit}}
+        <form method="post" action="/courses/{{$.Course.ID}}/team-sets/{{.ID}}/acquire"><button class="btn btn-sm">Acquire resource</button></form>
+        {{end}}
+      {{end}}
+      {{range .Grants}}
+      <div class="flex flex-wrap gap-2 items-center">
+        Resource #{{.ID}} · {{.Phase}}
+        {{if $.Staff}}· {{with index $.Names .OwnerID}}{{.}}{{else}}Student #{{.OwnerID}}{{end}}{{end}}
+        {{if .TeamID}}· Team #{{.TeamID}}{{end}}
+        {{range $name,$id := .Dependencies}}<span>{{$name}} → #{{$id}}</span>{{end}}
+        {{if $.Staff}}
+        <form method="post" action="/courses/{{$.Course.ID}}/grants/{{.ID}}/release">
+          {{if .HasDependents}}<details><summary class="btn btn-sm btn-outline btn-error">Release with dependents</summary>
+          <p>Also release all direct and indirect dependents of #{{.ID}}.</p>
+          <button name="cascade" value="yes" class="btn btn-sm btn-error">Confirm cascading release</button></details>
+          {{else}}<button class="btn btn-sm">Release</button>{{end}}
+        </form>
+        {{end}}
+      </div>
+      {{end}}
+    </div>
+    {{end}}
+  </article>
+  {{end}}
   {{if .Staff}}
     <datalist id="unassigned">{{range .Unassigned}}<option value="{{.Username}}"></option>{{end}}</datalist>
     <details class="rounded-box p-4 bg-base-100" open>
@@ -115,21 +150,32 @@
           <h3 class="font-semibold">Team resources</h3>
           {{range .Resources}}
             <div class="flex flex-wrap items-center gap-2">
-              <span>{{.Name}} · Set #{{.SetID}}</span>
-              {{if $.Student}}
+              {{$set := .}}<span>{{.Name}} · Set #{{.SetID}} · {{len .IDs}}/{{.Limit}} allocated</span>
+              {{range $name,$id := .Dependencies}}<span>Requires {{$name}} · Set #{{$id}}</span>{{end}}
+              {{if .Deleting}}<span>Removal in progress</span>
+              {{else if and $.Student (lt (len .IDs) .Limit)}}
                 <form method="post">
                   <input type="hidden" name="team_id" value="{{$team.ID}}">
                   <input type="hidden" name="set_id" value="{{.SetID}}">
-                  <button class="btn btn-sm" name="action" value="acquire">Acquire resource</button>
+                  {{if .Blocked}}<span>Acquire the prerequisites first and wait for them to become active.</span>{{end}}
+                  {{if not .Blocked}}<button class="btn btn-sm" name="action" value="acquire">Acquire resource</button>{{end}}
                 </form>
               {{end}}
               {{range .IDs}}
                 <form method="post">
-                  Resource #{{.}}
-                  {{if $.Staff}}
+                  Resource #{{.}} · {{index $set.Phases .}}
+                  {{range $name,$id := index $set.Bindings .}}<span>{{$name}} → #{{$id}}</span>{{end}}
+                  {{if and $.Staff (not $set.Deleting)}}
                     <input type="hidden" name="team_id" value="{{$team.ID}}">
                     <input type="hidden" name="resource_id" value="{{.}}">
-                    <button class="btn btn-sm" name="action" value="release">Release</button>
+                    {{if index $set.HasDependents .}}
+                    <details>
+                      <summary class="btn btn-sm btn-outline btn-error">Release with dependents</summary>
+                      <p>This also releases every grant that depends directly or indirectly on #{{.}}.</p>
+                      <input type="hidden" name="cascade" value="yes">
+                      <button class="btn btn-sm btn-error" name="action" value="release">Confirm cascading release</button>
+                    </details>
+                    {{else}}<button class="btn btn-sm" name="action" value="release">Release</button>{{end}}
                   {{end}}
                 </form>
               {{end}}

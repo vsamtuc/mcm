@@ -16,9 +16,16 @@ const (
 
 // TeamResource exposes only identifiers and the class name, never driver credentials.
 type TeamResource struct {
-	SetID int64   `json:"set_id"`
-	Name  string  `json:"name"`
-	IDs   []int64 `json:"allocated_ids"`
+	Dependencies  map[string]int64           `json:"dependencies,omitempty"`
+	Bindings      map[int64]map[string]int64 `json:"bindings,omitempty"`
+	HasDependents map[int64]bool             `json:"has_dependents,omitempty"`
+	Blocked       bool                       `json:"blocked,omitempty"`
+	Deleting      bool                       `json:"deleting"`
+	Limit         int                        `json:"limit"`
+	Phases        map[int64]string           `json:"phases,omitempty"`
+	SetID         int64                      `json:"set_id"`
+	Name          string                     `json:"name"`
+	IDs           []int64                    `json:"allocated_ids"`
 }
 
 type Team struct {
@@ -47,6 +54,7 @@ type UpdateTeamInput struct {
 }
 
 type TeamChange struct {
+	Cascade       bool   `json:"cascade,omitempty"`
 	SetID         int64  `json:"set_id,omitempty"`
 	ResourceID    int64  `json:"resource_id,omitempty"`
 	ReplacementID int64  `json:"replacement_id,omitempty"`

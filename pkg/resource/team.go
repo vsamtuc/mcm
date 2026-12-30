@@ -1,0 +1,65 @@
+package resource
+
+import (
+	"encoding/json"
+	"errors"
+)
+
+var (
+	ErrSetDeleting   = errors.New("resource set is being removed")
+	ErrSetChanged    = errors.New("the number of resources changed. Review the set and confirm removal again")
+	ErrLimit         = errors.New("owner has reached the resource limit for this set")
+	ErrUnavailable   = errors.New("resource driver unavailable")
+	ErrConfiguration = errors.New("invalid resource set configuration")
+	ErrProvision     = errors.New("provisioning incomplete, ask a course manager to release the allocation before trying again")
+	ErrRelease       = errors.New("cleanup incomplete, retry release")
+)
+
+// OwnerLimit reads the shared owner policy under the course lock. Existing
+// sets without a limit default to one allocation per team.
+func (s ResourceSet) OwnerLimit() (int, error) {
+	var fields map[string]json.RawMessage
+	if len(s.Spec) > 0 && (json.Unmarshal(s.Spec, &fields) != nil || fields == nil) {
+		return 0, ErrConfiguration
+	}
+	limit := 1
+	if raw, ok := fields["limit"]; ok {
+		if string(raw) == "null" || json.Unmarshal(raw, &limit) != nil || limit < 1 {
+			return 0, ErrConfiguration
+		}
+	}
+	return limit, nil
+}
+
+// TeamSet is the public projection of a set. Provider configuration stays private.
+type TeamSet struct {
+	Plan            *RemovalPlan      `json:"removal,omitempty"`
+	OwnerType       ResourceOwnerType `json:"owner_type"`
+	Dependencies    Bindings          `json:"dependencies,omitempty"`
+	ProvisionerID   int64             `json:"provisioner_id"`
+	Deleting        bool              `json:"deleting"`
+	AllocationCount *int              `json:"allocation_count,omitempty"`
+	ID              int64             `json:"id"`
+	ClassID         int64             `json:"class_id"`
+	Name            string            `json:"name"`
+	Version         string            `json:"version"`
+	Limit           int               `json:"limit"`
+}
+
+// Grant is the public allocation view. Driver spec and status stay private.
+type Grant struct {
+	ID            int64             `json:"id"`
+	SetID         int64             `json:"set_id"`
+	OwnerType     ResourceOwnerType `json:"owner_type"`
+	OwnerID       int64             `json:"owner_id"`
+	TeamID        int64             `json:"team_id,omitempty"`
+	Phase         Phase             `json:"phase"`
+	Dependencies  Bindings          `json:"dependencies,omitempty"`
+	HasDependents bool              `json:"has_dependents,omitempty"`
+}
+
+type Removal struct {
+	Cascade      bool
+	Expected     *int
+	ExpectedSets string
+}

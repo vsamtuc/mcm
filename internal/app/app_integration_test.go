@@ -81,3 +81,21 @@ func openTestDB(t *testing.T, dsn string) *sql.DB {
 func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
+
+func TestDevelopmentWorkerShutdown(t *testing.T) {
+	t.Setenv("MCM_DEVEL_MODE", "1")
+	a := New(discardLogger())
+	if err := a.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	for range 2 {
+		if err := a.Stop(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if a.SchemaReady() {
+			t.Fatal("stopped app remains ready")
+		}
+	}
+}

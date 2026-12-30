@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/resource"
@@ -39,6 +40,11 @@ type Store interface {
 	ListTeams(ctx context.Context, courseID int64) ([]course.Team, error)
 	ApplyTeamChange(ctx context.Context, courseID, actor int64, change course.TeamChange) (course.Team, error)
 
-	AcquireTeamResource(ctx context.Context, cid, sid int64, r resource.Resource) (resource.Resource, error)
+	AcquireGrant(ctx context.Context, cid, sid, tid int64, r resource.Resource, build BuildGrantSpec) (resource.Resource, error)
 	resource.Store
+	resource.WorkStore
 }
+
+// BuildGrantSpec runs after authorization and quota checks under the course
+// lock. It must not perform I/O or call the store.
+type BuildGrantSpec func(int64, course.Course, resource.TeamInfo, resource.StudentInfo, map[string]resource.Resource) (json.RawMessage, error)

@@ -12,6 +12,7 @@ import (
 
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
+	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
 func registerTeamRoutes(mux *http.ServeMux, h *coursePageHandler) {
@@ -42,7 +43,14 @@ func registerTeamRoutes(mux *http.ServeMux, h *coursePageHandler) {
 	mux.HandleFunc("POST /courses/{id}/teams", withCourseID(h.teamPage))
 }
 
+type personalSet struct {
+	resource.TeamSet
+	Grants    []resource.Grant
+	Missing   []int64
+	NeedsTeam bool
+}
 type teamPageData struct {
+	Personal []personalSet
 	indexPageData
 	Course        course.Course
 	Teams         []course.Team
@@ -62,7 +70,8 @@ func (h *coursePageHandler) teamPage(w http.ResponseWriter, r *http.Request, cid
 	data := teamPageData{indexPageData: defaultIndexPageData(h.devel)}
 	applyUserToIndex(&data.indexPageData, u)
 	if r.Method == http.MethodPost {
-		m := course.TeamChange{Action: r.PostFormValue("action"), Name: r.PostFormValue("name")}
+		var err error
+		m := course.TeamChange{Cascade: r.PostFormValue("cascade") == "yes", Action: r.PostFormValue("action"), Name: r.PostFormValue("name")}
 		for key, target := range map[string]*int64{"team_id": &m.TeamID, "student_id": &m.StudentID, "replacement_id": &m.ReplacementID, "set_id": &m.SetID, "resource_id": &m.ResourceID} {
 			if raw := r.PostFormValue(key); raw != "" {
 				id, err := strconv.ParseInt(raw, 10, 64)
@@ -73,7 +82,6 @@ func (h *coursePageHandler) teamPage(w http.ResponseWriter, r *http.Request, cid
 				*target = id
 			}
 		}
-		var err error
 		if r.PostForm.Has("username") {
 			_, err = h.service.ChangeTeamByUsername(ctx, cid, m, r.PostFormValue("username"))
 		} else {
@@ -114,6 +122,44 @@ func (h *coursePageHandler) teamPage(w http.ResponseWriter, r *http.Request, cid
 	if data.Staff {
 		data.Unassigned = unassigned(roster, data.Teams)
 	}
+	sets, err := h.teamSets(ctx, cid)
+	if err != nil {
+		handleCourseError(w, err)
+		return
+	}
+	if slices.ContainsFunc(sets, func(s resource.TeamSet) bool { return s.OwnerType != resource.OwnerTypeTeam }) {
+		grants, err := h.service.Grants(ctx, cid)
+		if err != nil {
+			handleCourseError(w, err)
+			return
+		}
+		active := map[int64]bool{}
+		for _, g := range grants {
+			if g.Phase == resource.Active {
+				active[g.SetID] = true
+			}
+		}
+		finalized := slices.ContainsFunc(data.Teams, func(t course.Team) bool {
+			return t.Status == course.Finalized && slices.Contains(t.Members, data.AcademicID)
+		})
+		for _, set := range sets {
+			if set.OwnerType == resource.OwnerTypeTeam {
+				continue
+			}
+			row := personalSet{TeamSet: set, NeedsTeam: set.OwnerType == resource.OwnerTypeStudentInTeam && !finalized}
+			for _, g := range grants {
+				if g.SetID == set.ID {
+					row.Grants = append(row.Grants, g)
+				}
+			}
+			for _, target := range set.Dependencies {
+				if !active[target] {
+					row.Missing = append(row.Missing, target)
+				}
+			}
+			data.Personal = append(data.Personal, row)
+		}
+	}
 	data.Title = data.Course.Code + " · Teams"
 	data.ContentTemplate = "teams_content"
 	data.Open = data.Course.TeamsOpen(time.Now())
@@ -121,7 +167,8 @@ func (h *coursePageHandler) teamPage(w http.ResponseWriter, r *http.Request, cid
 }
 
 func teamConflict(err error) bool {
-	return errors.Is(err, course.ErrTeamUsername) || errors.Is(err, course.ErrTeamState) ||
+	return errors.Is(err, resource.ErrPrerequisite) || errors.Is(err, resource.ErrAmbiguous) || errors.Is(err, resource.ErrDependents) || errors.Is(err, resource.ErrDependentSets) ||
+		errors.Is(err, resource.ErrSetDeleting) || errors.Is(err, resource.ErrSetChanged) || errors.Is(err, resource.ErrLimit) || errors.Is(err, resource.ErrUnavailable) || errors.Is(err, resource.ErrRelease) || errors.Is(err, resource.ErrProvision) || errors.Is(err, course.ErrTeamUsername) || errors.Is(err, course.ErrTeamState) ||
 		errors.Is(err, course.ErrTeamWithdrawal) || errors.Is(err, course.ErrFinalizedOnly) ||
 		errors.Is(err, course.ErrTeamRange) ||
 		errors.Is(err, course.ErrTeamResources) ||

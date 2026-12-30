@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -15,7 +18,12 @@ import (
 	"github.com/google/uuid"
 	"github.com/vsamtuc/mcm/pkg/application"
 	"github.com/vsamtuc/mcm/pkg/course"
+	"github.com/vsamtuc/mcm/pkg/resource"
 )
+
+type resourceSetID struct {
+	ID int64 `json:"id"`
+}
 
 func number(s string) bool {
 	n, err := strconv.ParseInt(s, 10, 64)
@@ -24,6 +32,107 @@ func number(s string) bool {
 
 func (c *cli) command(a []string) error {
 	switch a[0] {
+	case "provisioner":
+		return c.provisioners(a[1:])
+	case "resource":
+		if len(a) == 2 && a[1] == "classes" {
+			return c.request("GET", "/api/resource-classes", nil, &[]resource.ResourceClass{})
+		}
+		if len(a) < 3 || !number(a[2]) {
+			break
+		}
+		if a[1] == "provisioners" && len(a) == 4 && number(a[3]) {
+			return c.request("GET", "/api/courses/"+a[2]+"/provisioners?class_id="+a[3], nil, &[]resource.ProvisionerInfo{})
+		}
+		path := "/api/courses/" + a[2] + "/team-sets"
+		grants := "/api/courses/" + a[2] + "/grants"
+		if a[1] == "grants" && len(a) == 3 {
+			return c.request("GET", grants, nil, &[]resource.Grant{})
+		}
+		if a[1] == "acquire" && len(a) == 4 && number(a[3]) {
+			return c.request("POST", path+"/"+a[3]+"/acquire", nil, &resource.Grant{})
+		}
+		if a[1] == "remove-set" || a[1] == "release" {
+			if len(a) < 4 || !number(a[3]) || !confirmed(a[4:]) {
+				return fmt.Errorf("use resource %s COURSE ID [--cascade] --yes", a[1])
+			}
+			if a[1] == "release" {
+				path = grants
+			}
+			path += "/" + a[3]
+			if len(a) == 6 {
+				path += "?cascade=true"
+			}
+			return c.request("DELETE", path, nil, nil)
+		}
+		if a[1] == "sets" && len(a) == 3 {
+			return c.request("GET", path, nil, &[]resource.TeamSet{})
+		}
+		if a[1] == "schema" && len(a) == 4 {
+			switch a[3] {
+			case "set", "resource", "status":
+			default:
+				return errors.New("expected set, resource or status")
+			}
+			var doc json.RawMessage
+			if err := c.do("GET", "/api/resource-classes/"+a[2]+"/schemas/"+a[3], nil, &doc); err != nil {
+				return err
+			}
+			enc := json.NewEncoder(c.out)
+			if !c.json {
+				enc.SetIndent("", "  ")
+			}
+			return enc.Encode(doc)
+		}
+		if a[1] == "create-set" && len(a) >= 4 && number(a[3]) {
+			class, _ := strconv.ParseInt(a[3], 10, 64)
+			body := map[string]any{"class_id": class}
+			deps := resource.Bindings{}
+			for args := a[4:]; len(args) > 0; args = args[2:] {
+				if len(args) < 2 {
+					return errors.New("expected value for option")
+				}
+				switch args[0] {
+				case "--owner":
+					switch args[1] {
+					case "student", "Student":
+						body["owner_type"] = resource.OwnerTypeStudent
+					case "team", "Team":
+						body["owner_type"] = resource.OwnerTypeTeam
+					case "student-in-team", "StudentInTeam":
+						body["owner_type"] = resource.OwnerTypeStudentInTeam
+					default:
+						return errors.New("expected team, student or student-in-team")
+					}
+				case "--depends":
+					name, id, ok := strings.Cut(args[1], "=")
+					if !ok || name == "" || !number(id) || deps[name] != 0 {
+						return errors.New("expected --depends NAME=SET with a unique name")
+					}
+					deps[name], _ = strconv.ParseInt(id, 10, 64)
+					body["dependencies"] = deps
+				case "--limit":
+					if !number(args[1]) {
+						return errors.New("use --limit with a positive integer")
+					}
+					body["limit"], _ = strconv.ParseInt(args[1], 10, 64)
+				case "--spec":
+					raw, err := readSpec(args[1])
+					if err != nil {
+						return err
+					}
+					body["spec"] = raw
+				case "--provisioner":
+					if args[1] != "0" && !number(args[1]) {
+						return errors.New("expected nonnegative provisioner ID")
+					}
+					body["provisioner_id"], _ = strconv.ParseInt(args[1], 10, 64)
+				default:
+					return errors.New("expected --owner, --depends, --limit, --spec or --provisioner")
+				}
+			}
+			return c.request("POST", path, body, &resourceSetID{})
+		}
 	case "team":
 		return c.teams(a[1:])
 	case "dashboard":
@@ -235,6 +344,55 @@ func (c *cli) print(value any) error {
 		}
 	}
 	switch v := value.(type) {
+	case *[]resource.ProvisionerInfo:
+		fmt.Fprintln(w, "ID\tNAME\tTYPE")
+		for _, p := range *v {
+			fmt.Fprintf(w, "%d\t%s\t%s\n", p.ID, clean(p.Name), clean(p.Type))
+		}
+	case *resource.ProvisionerInfo:
+		fmt.Fprintf(w, "Created provisioner %d\n", v.ID)
+	case *resource.ProvisionerDetail, *[]resource.ProvisionerType:
+		enc := json.NewEncoder(c.out)
+		enc.SetIndent("", "  ")
+		return enc.Encode(v)
+	case *healthResult:
+		fmt.Fprintf(w, "Healthy %t\n", v.Healthy)
+	case *resource.Grant:
+		fmt.Fprintf(w, "Resource %d · %s\n", v.ID, v.Phase)
+	case *[]resource.Grant:
+		fmt.Fprintln(w, "ID\tSET\tOWNER\tOWNER ID\tTEAM ID\tPHASE\tDEPENDENCIES")
+		for _, g := range *v {
+			fmt.Fprintf(w, "%d\t%d\t%s\t%d\t%d\t%s\t%v\n", g.ID, g.SetID, g.OwnerType, g.OwnerID, g.TeamID, g.Phase, formatBindings(g.Dependencies))
+		}
+	case *resourceSetID:
+		fmt.Fprintf(w, "Created resource set %d\n", v.ID)
+	case *[]resource.ResourceClass:
+		fmt.Fprintln(w, "ID\tCLASS\tVERSION\tDESCRIPTION")
+		for _, item := range *v {
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", item.ID, clean(item.Name), clean(item.Version), clean(item.Description))
+			fmt.Fprintf(w, "  Owners %v\n", item.OwnerTypes)
+			for _, name := range slices.Sorted(maps.Keys(item.Dependencies)) {
+				d := item.Dependencies[name]
+				fmt.Fprintf(w, "  %s · %s %s · %s · required %t\n", clean(name), clean(d.Class), clean(d.Version), d.Owner, d.Required)
+			}
+		}
+	case *[]resource.TeamSet:
+		fmt.Fprintln(w, "SET ID\tCLASS\tVERSION\tOWNER\tPROVISIONER\tLIMIT\tGRANTS\tSTATE\tDEPENDENCIES\tCASCADE")
+		for _, item := range *v {
+			count := "-"
+			if item.AllocationCount != nil {
+				count = strconv.Itoa(*item.AllocationCount)
+			}
+			state := "available"
+			if item.Deleting {
+				state = "removing"
+			}
+			cascade := "-"
+			if item.Plan != nil && len(item.Plan.IDs) > 1 {
+				cascade = fmt.Sprintf("sets %v (%d grants)", item.Plan.IDs, item.Plan.Count)
+			}
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\n", item.ID, clean(item.Name), clean(item.Version), item.OwnerType, item.ProvisionerID, item.Limit, count, state, formatBindings(item.Dependencies), cascade)
+		}
 	case *course.Team:
 		printTeams(w, []course.Team{*v})
 	case *[]course.Team:
@@ -258,4 +416,19 @@ func (c *cli) print(value any) error {
 		fmt.Fprintf(w, "USERNAME\tUUID\tEFFECTIVE ROLES\tDIRECT ROLES\n%s\t%s\t%s\t%s\n", clean(v.Username), clean(v.ID), clean(strings.Join(v.Roles, ", ")), clean(strings.Join(v.DirectRoles, ", ")))
 	}
 	return w.Flush()
+}
+
+func confirmed(args []string) bool {
+	return len(args) == 1 && args[0] == "--yes" || len(args) == 2 && ((args[0] == "--cascade" && args[1] == "--yes") || (args[0] == "--yes" && args[1] == "--cascade"))
+}
+
+func formatBindings(deps resource.Bindings) string {
+	if len(deps) == 0 {
+		return "-"
+	}
+	parts := make([]string, 0, len(deps))
+	for _, name := range slices.Sorted(maps.Keys(deps)) {
+		parts = append(parts, fmt.Sprintf("%s=%d", clean(name), deps[name]))
+	}
+	return strings.Join(parts, ", ")
 }

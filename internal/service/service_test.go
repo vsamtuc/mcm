@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/vsamtuc/mcm/internal/driver"
 	memorystore "github.com/vsamtuc/mcm/internal/store/memory"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
@@ -141,6 +144,7 @@ func TestRemoveCourseInstructorByPrimary(t *testing.T) {
 }
 
 type stubStore struct {
+	resource.WorkStore
 	createCalled bool
 }
 
@@ -251,7 +255,7 @@ func (s *stubStore) UpdateResourceSet(ctx context.Context, rs resource.ResourceS
 	return nil
 }
 
-func (s *stubStore) DeleteResourceSet(ctx context.Context, id int64) error {
+func (s *stubStore) RemoveResourceSet(ctx context.Context, courseID, id int64, opts resource.Removal) error {
 	return nil
 }
 
@@ -324,9 +328,26 @@ func TestCourseManagementScope(t *testing.T) {
 	}
 }
 
+type memberProbe struct {
+	driver.Demo
+	check func([]driver.StudentInfo)
+}
+
+func (d memberProbe) BuildSpec(ctx context.Context, in driver.SpecInput) (json.RawMessage, error) {
+	if in.Team != nil {
+		d.check(in.Team.Members)
+	}
+	return d.Demo.BuildSpec(ctx, in)
+}
+
 func TestResourceOwnerScope(t *testing.T) {
 	st := memorystore.New()
-	svc := New(st)
+	var snapshot []driver.StudentInfo
+	reg, err := driver.New(memberProbe{check: func(m []driver.StudentInfo) { snapshot = m }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := NewWithDrivers(st, nil, reg)
 	ctx := auth.WithUser(context.Background(), auth.User{Roles: []string{"admin"}})
 	c, err := svc.CreateCourse(ctx, course.CreateCourseInput{AddDropDeadline: time.Now().Add(time.Hour), Code: "CS1", Title: "Intro", Term: "Fall"})
 	if err != nil {
@@ -338,15 +359,15 @@ func TestResourceOwnerScope(t *testing.T) {
 	}
 	st.SeedStudent(team.ID, "student", "Alex")
 	student := auth.WithUser(context.Background(), auth.User{Subject: "student", Roles: []string{"student"}})
-	class, err := st.CreateResourceClass(ctx, resource.ResourceClass{Name: "test"})
+	class, err := st.CreateResourceClass(ctx, driver.Demo{}.Class())
 	if err != nil {
 		t.Fatal(err)
 	}
-	personal, err := svc.CreateResourceSet(ctx, c.ID, class.ID, resource.OwnerTypeStudent, nil)
+	personal, err := svc.CreateResourceSet(ctx, c.ID, class.ID, 0, resource.OwnerTypeStudent, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared, err := svc.CreateResourceSet(ctx, c.ID, class.ID, resource.OwnerTypeTeam, nil)
+	shared, err := svc.CreateResourceSet(ctx, c.ID, class.ID, 0, resource.OwnerTypeTeam, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -401,6 +422,9 @@ func TestResourceOwnerScope(t *testing.T) {
 	if _, err := svc.TeamAddMember(ctx, team.ID, team.ID); err != nil {
 		t.Fatal(err)
 	}
+	if !slices.Equal(snapshot, []driver.StudentInfo{{ID: 42, Username: "Bob"}}) {
+		t.Fatalf("acquisition snapshot changed: %+v", snapshot)
+	}
 	list, err = svc.ListCourseResources(student, c.ID)
 	if err != nil || len(list) != 2 {
 		t.Fatalf("member: %v %v", list, err)
@@ -427,6 +451,89 @@ func (*stubStore) CourseRoster(context.Context, int64) ([]course.RosterEntry, er
 	panic("unexpected roster")
 }
 
-func (*stubStore) AcquireTeamResource(context.Context, int64, int64, resource.Resource) (resource.Resource, error) {
+func (*stubStore) AcquireGrant(context.Context, int64, int64, int64, resource.Resource, store.BuildGrantSpec) (resource.Resource, error) {
 	panic("unexpected team allocation")
+}
+
+type failingDriver struct{ driver.Demo }
+
+func (failingDriver) Apply(context.Context, driver.OperationInput) (driver.Result, error) {
+	return driver.Result{}, errors.New("private provider details")
+}
+func (failingDriver) Delete(context.Context, driver.OperationInput) (driver.Result, error) {
+	return driver.Result{}, errors.New("private provider details")
+}
+
+func TestDriverFailureRetainsOwnership(t *testing.T) {
+	ctx := auth.WithUser(t.Context(), auth.User{Subject: "admin", Roles: []string{"admin"}})
+	st := memorystore.New()
+	makeService := func(d driver.Driver) *Service {
+		reg, err := driver.New(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = reg.Sync(ctx, st); err != nil {
+			t.Fatal(err)
+		}
+		return NewWithDrivers(st, nil, reg)
+	}
+	svc := makeService(failingDriver{})
+	c, err := svc.CreateCourse(ctx, course.CreateCourseInput{Code: "CS1", Term: "Spring", Title: "Lab", AddDropDeadline: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.SeedStudent(1, "alice", "Alice")
+	alice := auth.WithUser(ctx, auth.User{Subject: "alice", Roles: []string{"student"}})
+	if err = svc.SetMyEnrollment(alice, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	team, err := svc.CreateTeam(alice, course.CreateTeamInput{CourseID: c.ID, Name: "Alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.ChangeTeam(alice, c.ID, course.TeamChange{Action: "ready", TeamID: team.ID}); err != nil {
+		t.Fatal(err)
+	}
+	set, err := svc.CreateResourceSet(ctx, c.ID, 1, 0, resource.OwnerTypeTeam, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := svc.AllocateResource(alice, set.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.ProcessResource(ctx, r.ID); !errors.Is(err, resource.ErrProvision) {
+		t.Fatal(err)
+	}
+	if err = svc.RemoveResourceSet(ctx, c.ID, set.ID, resource.Removal{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.ProcessResource(ctx, r.ID); !errors.Is(err, resource.ErrRelease) {
+		t.Fatal(err)
+	}
+	if _, err = svc.AllocateResource(alice, set.ID, nil); !errors.Is(err, resource.ErrSetDeleting) {
+		t.Fatal(err)
+	}
+	if err = svc.DeleteTeam(ctx, team.ID); !errors.Is(err, course.ErrTeamResources) {
+		t.Fatal(err)
+	}
+	svc = makeService(driver.Demo{})
+	r, err = st.GetResource(ctx, r.ID)
+	if err != nil || r.Phase != resource.Failed || r.NextAttempt == nil {
+		t.Fatal(r, err)
+	}
+	now := time.Now()
+	r.NextAttempt = &now
+	if err = st.SaveProgress(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.ProcessResource(ctx, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.GetResourceSet(ctx, set.ID); !errors.Is(err, resource.ErrNotFound) {
+		t.Fatal("set survived cleanup", err)
+	}
+	if err = svc.DeleteTeam(ctx, team.ID); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -1,0 +1,43 @@
+{{define "provisioners_content"}}
+<section class="max-w-4xl mx-auto space-y-5">
+  <h1 class="text-3xl font-semibold">Provisioners</h1>
+  <p>Course instructors can select compatible provisioners by name. Configuration is shared across all sets using the provisioner.</p>
+  {{if .Message}}<p class="alert alert-success" role="status">{{.Message}}</p>{{end}}
+  {{if .Failure}}<p class="alert alert-error" role="alert">{{.Failure}}</p>{{end}}
+  <div class="bg-base-100 rounded-box shadow-sm p-5 space-y-3">
+    <h2 class="text-xl font-semibold">New provisioner</h2>
+    <form method="post" action="/provisioners" class="flex flex-wrap gap-3 items-end">
+      <label>Name<input name="name" required maxlength="128" class="input input-bordered block"></label>
+      <label>Type<select name="type" class="select select-bordered block" required>
+        {{range .Types}}{{if ne .Type "null"}}<option>{{.Type}}</option>{{end}}{{end}}
+      </select></label>
+      <label>Configuration (JSON)<textarea name="spec" class="textarea textarea-bordered font-mono block" required>{}</textarea></label>
+      <button class="btn btn-primary">Create</button>
+    </form>
+    {{range .Types}}{{if ne .Type "null"}}<details><summary class="cursor-pointer">{{.Type}} configuration schema</summary>
+      <pre class="whitespace-pre-wrap break-all">{{printf "%s" .Schema}}</pre></details>{{end}}{{end}}
+  </div>
+  {{range .Targets}}
+  <article class="bg-base-100 rounded-box shadow-sm p-5 space-y-3">
+    <div class="flex flex-wrap gap-3 items-center justify-between">
+      <h2 class="text-xl"><strong>{{.Name}}</strong> · {{.Type}} #{{.ID}}</h2>
+      <form method="post" action="/provisioners/{{.ID}}/health"><button class="btn btn-outline btn-sm">Check health</button></form>
+    </div>
+    {{if eq .ID 0}}<p>Built-in, read-only default for classes that need no external service.</p>
+    {{else}}
+    <form method="post" action="/provisioners/{{.ID}}/update" class="flex flex-wrap items-end gap-3">
+      <label>Name<input class="input input-bordered block" required maxlength="128" name="name" value="{{.Name}}"></label>
+      <label>Configuration (JSON)<textarea name="spec" class="textarea textarea-bordered block font-mono" placeholder="Leave blank to keep existing">{{if .Spec}}{{printf "%s" .Spec}}{{end}}</textarea></label>
+      <button class="btn">Save changes</button>
+    </form>
+    <details><summary class="btn btn-sm btn-outline btn-error">Remove</summary>
+      <form method="post" action="/provisioners/{{.ID}}/remove" class="mt-2">
+        <p>Remove {{.Name}}? All referencing resource sets must finish removal first.</p>
+        <button class="btn btn-error btn-sm" name="confirm" value="remove">Confirm removal</button>
+      </form>
+    </details>
+    {{end}}
+  </article>
+  {{end}}
+</section>
+{{end}}

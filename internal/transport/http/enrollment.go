@@ -11,6 +11,7 @@ import (
 	"github.com/vsamtuc/mcm/pkg/application"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
+	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
 const deadlineLayout = "2006-01-02T15:04"
@@ -107,10 +108,13 @@ func registerEnrollmentRoutes(mux *http.ServeMux, h *coursePageHandler) {
 }
 
 func withCourseID(next func(http.ResponseWriter, *http.Request, int64)) http.HandlerFunc {
+	return withPositiveID("course", next)
+}
+func withPositiveID(kind string, next func(http.ResponseWriter, *http.Request, int64)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id <= 0 {
-			writeError(w, http.StatusBadRequest, "invalid course id")
+			writeError(w, http.StatusBadRequest, "invalid "+kind+" id")
 			return
 		}
 		next(w, r, id)
@@ -229,6 +233,10 @@ func enrollmentPage(r *http.Request, svc application.Service) (enrollmentData, e
 }
 
 type detailData struct {
+	Classes     []resource.ResourceClass
+	Targets     map[int64][]resource.ProvisionerInfo
+	TargetNames map[int64]string
+	TeamSets    []resource.TeamSet
 	indexPageData
 	Course                           course.Course
 	Roster                           []course.RosterEntry
@@ -277,6 +285,29 @@ func (h *coursePageHandler) renderDetail(w http.ResponseWriter, r *http.Request,
 		if !slices.ContainsFunc(c.Instructors, func(i course.Instructor) bool { return i.ProfessorID == pid }) {
 			page.ProfessorOptions = append(page.ProfessorOptions, name)
 		}
+	}
+	page.Classes, err = h.service.ListResourceClasses(r.Context())
+	if err != nil {
+		handleCourseError(w, err)
+		return
+	}
+	page.Targets = map[int64][]resource.ProvisionerInfo{}
+	page.TargetNames = map[int64]string{}
+	for _, class := range page.Classes {
+		targets, e := h.service.CourseProvisioners(r.Context(), id, class.ID)
+		if e != nil {
+			handleCourseError(w, e)
+			return
+		}
+		page.Targets[class.ID] = targets
+		for _, p := range targets {
+			page.TargetNames[p.ID] = p.Name
+		}
+	}
+	page.TeamSets, err = h.teamSets(r.Context(), id)
+	if err != nil {
+		handleCourseError(w, err)
+		return
 	}
 	slices.Sort(page.StudentOptions)
 	slices.Sort(page.ProfessorOptions)

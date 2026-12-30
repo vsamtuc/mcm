@@ -6,15 +6,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vsamtuc/mcm/internal/driver"
 	"github.com/vsamtuc/mcm/internal/service"
 	"github.com/vsamtuc/mcm/internal/store/memory"
 	"github.com/vsamtuc/mcm/pkg/auth"
-	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
 func TestTeamWorkflow(t *testing.T) {
 	st := memory.New()
-	mux, err := NewMux(nil, service.New(st), AuthConfig{DevMode: true})
+	registry, err := driver.New(driver.Demo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = registry.Sync(t.Context(), st); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.NewWithDrivers(st, nil, registry)
+	mux, err := NewMux(nil, svc, AuthConfig{DevMode: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +55,42 @@ func TestTeamWorkflow(t *testing.T) {
 	const ui = "/courses/1/teams"
 	deadline := time.Now().UTC().Add(time.Hour)
 	request("prof", "POST", "/courses", "code=CS1&title=Systems&term=Spring&max_team_size=2&add_drop_deadline="+deadline.Format(deadlineLayout), 302)
-	request("prof", "GET", "/courses/1", "", 200, "Manage teams")
+	const targets = "/api/provisioners"
+	request("prof", "GET", "/provisioners", "", 403)
+	request("admin", "GET", "/provisioners", "", 200, "Built-in", "New provisioner", "Check health")
+	request("prof", "GET", targets, "", 403)
+	request("alice", "POST", targets, `{"name":"lab","type":"demo"}`, 403)
+	request("admin", "GET", "/api/provisioner-types", "", 200, "unhealthy", "null")
+	request("admin", "POST", targets, `{"name":"lab","type":"null"}`, 409)
+	request("admin", "DELETE", targets+"/0", "", 409)
+	request("admin", "PUT", targets+"/0", `{"name":"lab"}`, 409)
+	request("admin", "POST", targets+"/0/health", "", 200, "healthy")
+	if err := st.WithProvisioner(t.Context(), 0, func() error {
+		request("admin", "POST", targets+"/0/health", "", 409)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request("admin", "POST", targets, `{"name":"lab","type":"unknown"}`, 400)
+	if body := request("admin", "POST", targets, `{"name":"lab","type":"demo","spec":{"password":"secret"}}`, 400); strings.Contains(body, "secret") {
+		t.Fatal("leaked rejected spec")
+	}
+	request("admin", "POST", "/provisioners", "name=lab&type=demo&spec=%7B%7D", 303)
+	request("admin", "POST", targets, `{"name":"lab","type":"demo"}`, 409)
+	request("admin", "POST", targets+"/2/health", "", 200, "healthy")
+	request("admin", "PUT", targets+"/2", `{"spec":{"unhealthy":true}}`, 204)
+	request("admin", "GET", targets+"/2", "", 200, "unhealthy")
+	request("admin", "POST", targets+"/2/health", "", 503)
+	request("admin", "POST", "/provisioners/2/update", "name=lab&spec=%7B%7D", 303)
+	request("admin", "POST", "/provisioners/2/health", "", 200, "is healthy")
+	const choices = "/api/courses/1/provisioners?class_id=1"
+	request("other", "GET", choices, "", 403)
+	request("alice", "GET", choices, "", 403)
+	if body := request("prof", "GET", choices, "", 200, "Null", "lab"); strings.Contains(body, "spec") {
+		t.Fatal("leaked configuration")
+	}
+	request("prof", "GET", "/courses/1", "", 200, "Manage teams", `name="provisioner_id"`, "lab")
+	request("prof", "POST", "/api/courses/1/team-sets", `{"class_id":1,"provisioner_id":99}`, 404)
 	request("other", "GET", api, "", 403)
 	request("alice", "GET", api, "", 403)
 	for _, sub := range []string{"alice", "bob", "carol"} {
@@ -119,14 +162,10 @@ func TestTeamWorkflow(t *testing.T) {
 	request("alice", "DELETE", "/api/me/courses/1", "", 409)
 	request("alice", "POST", api, `{"action":"unready","team_id":3}`, 409)
 	request("alice", "GET", ui, "", 200, "finalized", "No team resource sets configured")
-	class, err := st.CreateResourceClass(t.Context(), resource.ResourceClass{Name: "Lab"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = st.CreateResourceSet(t.Context(), resource.ResourceSet{ResourceClassID: class.ID, OwnerType: resource.OwnerTypeTeam, CourseID: 1}); err != nil {
-		t.Fatal(err)
-	}
-	request("alice", "GET", ui, "", 200, "Acquire resource", "Lab")
+	request("prof", "GET", "/courses/1", "", 200, "Create resource set", "demo v1")
+	request("other", "POST", "/courses/1/team-sets", "class_id=1&limit=2", 403)
+	request("prof", "POST", "/courses/1/team-sets", "class_id=1&limit=2&provisioner_id=2", 303)
+	request("alice", "GET", ui, "", 200, "Acquire resource", "demo", "0/2 allocated")
 	request("carol", "POST", api, `{"action":"acquire","team_id":3,"set_id":1}`, 403)
 	request("prof", "POST", api, `{"action":"acquire","team_id":3,"set_id":1}`, 403)
 	request("alice", "POST", ui, "action=acquire&team_id=3&set_id=1", 303)
@@ -137,6 +176,71 @@ func TestTeamWorkflow(t *testing.T) {
 	request("bob", "GET", api, "", 200, "[]")
 	request("prof", "POST", api, `{"action":"disband","team_id":3}`, 409)
 	request("prof", "POST", ui, "action=release&team_id=3&resource_id=1", 303)
+	if err := svc.ProcessResource(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	const remove = "/courses/1/team-sets/1/remove"
+	const sets = "/api/courses/1/team-sets"
+	request("alice", "POST", ui, "action=acquire&team_id=3&set_id=1", 303)
+	request("prof", "GET", "/courses/1", "", 200, "Confirm removal", remove, `name="count" value="1"`)
+	request("carol", "POST", ui, "action=acquire&team_id=3&set_id=1", 303)
+	request("prof", "POST", remove, "confirm=remove&count=1", 200, "number of resources changed")
+	request("prof", "POST", remove, "count=2", 400)
+	request("alice", "DELETE", sets+"/1", "", 403)
+	request("other", "DELETE", sets+"/1", "", 403)
+	request("prof", "POST", remove, "confirm=remove&count=2", 303)
+	request("admin", "DELETE", sets+"/1", "", 202)
+	request("admin", "DELETE", targets+"/2", "", 409)
+	request("prof", "GET", sets, "", 200, `"provisioner_id":2`)
+	request("prof", "GET", "/courses/1", "", 200, "Removal in progress", "2 remaining")
+	request("alice", "POST", api, `{"action":"acquire","team_id":3,"set_id":1}`, 409)
+	if err := svc.ProcessResource(t.Context(), 2); err != nil {
+		t.Fatal(err)
+	}
+	request("prof", "GET", "/courses/1", "", 200, "1 remaining")
+	if page := request("alice", "GET", ui, "", 200, "Removal in progress"); strings.Contains(page, "Acquire resource") {
+		t.Fatal("acquire offered during cleanup")
+	}
+	if err := svc.ProcessResource(t.Context(), 3); err != nil {
+		t.Fatal(err)
+	}
+	request("prof", "GET", sets, "", 200, "[]")
+	request("prof", "POST", "/courses/1/team-sets", "class_id=1&limit=1", 303)
+	request("admin", "DELETE", targets+"/2", "", 204)
+	request("prof", "GET", sets, "", 200, `"provisioner_id":0`)
+	request("admin", "DELETE", sets+"/2", "", 202)
+	request("prof", "GET", sets, "", 200, "[]")
+	request("prof", "DELETE", sets+"/2", "", 404)
+	request("prof", "POST", "/courses/1/team-sets", "class_id=1&owner_type=Student&limit=1", 303)
+	request("prof", "POST", "/courses/1/team-sets", "class_id=1&owner_type=Team&limit=1", 303)
+	request("prof", "POST", "/courses/1/team-sets", "class_id=1&owner_type=StudentInTeam&limit=1&dependency.account=3&dependency.namespace=4", 303)
+	request("prof", "GET", "/courses/1", "", 200, "Confirm cascading removal", "Requires account", `name="dependency.namespace"`)
+	request("alice", "GET", ui, "", 200, "Student and membership resources", "Acquire and wait")
+	request("alice", "POST", sets+"/5/acquire", "", 409)
+	request("alice", "POST", "/courses/1/team-sets/3/acquire", "", 303)
+	request("alice", "POST", sets+"/4/acquire", "", 201)
+	for _, id := range []int64{4, 5} {
+		if err := svc.ProcessResource(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request("alice", "POST", "/courses/1/team-sets/5/acquire", "", 303)
+	request("prof", "GET", ui, "", 200, "Release with dependents", "account → #4")
+	request("alice", "DELETE", "/api/courses/1/grants/4?cascade=true", "", 403)
+	request("prof", "DELETE", sets+"/3", "", 409)
+	const cascade = "/courses/1/team-sets/3/remove"
+	request("prof", "POST", cascade, "confirm=remove&cascade=yes&count=2&sets=%5B3%5D", 200, "Review the set")
+	request("prof", "POST", cascade, "confirm=remove&cascade=yes&count=2&sets=%5B3+5%5D", 303)
+	for _, id := range []int64{6, 4} {
+		if err := svc.ProcessResource(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request("prof", "DELETE", sets+"/4", "", 202)
+	if err := svc.ProcessResource(t.Context(), 5); err != nil {
+		t.Fatal(err)
+	}
+	request("prof", "GET", sets, "", 200, "[]")
 	request("prof", "POST", ui, "action=disband&team_id=3", 303)
 
 }

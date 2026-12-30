@@ -1,0 +1,221 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/vsamtuc/mcm/internal/driver"
+	"github.com/vsamtuc/mcm/internal/service"
+	"github.com/vsamtuc/mcm/internal/store/memory"
+	testpg "github.com/vsamtuc/mcm/internal/testsupport/postgres"
+	"github.com/vsamtuc/mcm/pkg/auth"
+	"github.com/vsamtuc/mcm/pkg/course"
+	"github.com/vsamtuc/mcm/pkg/resource"
+	"github.com/vsamtuc/mcm/pkg/store"
+)
+
+func TestDependencies(t *testing.T) {
+	t.Run("memory", func(t *testing.T) { exerciseDependencies(t, memory.New()) })
+	t.Run("postgres", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("requires PostgreSQL")
+		}
+		db := openDB(t, testpg.Start(t.Context(), t).ConnURI())
+		applyMigrations(t, db)
+		exerciseDependencies(t, New(db))
+	})
+}
+
+func exerciseDependencies(t *testing.T, st interface {
+	store.Store
+	driver.Catalog
+}) {
+	ctx := t.Context()
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	reg, err := driver.New(driver.Demo{})
+	check(err)
+	defer reg.Provisioners.Close()
+	check(reg.Sync(ctx, st))
+	svc := service.NewWithDrivers(st, nil, reg)
+	admin := auth.WithUser(ctx, auth.User{Subject: "admin", Roles: []string{"admin"}})
+	max := 3
+	newCourse := func(code string) int64 {
+		c, err := svc.CreateCourse(admin, course.CreateCourseInput{Code: code, Title: "Lab", Term: "Spring", AddDropDeadline: time.Now().Add(time.Hour), MaxTeamSize: &max})
+		check(err)
+		return c.ID
+	}
+	cid := newCourse("CS")
+	student := func(n int) context.Context {
+		u := auth.WithUser(ctx, auth.User{Subject: fmt.Sprintf("00000000-0000-0000-0000-%012d", n), Username: fmt.Sprint("student", n), Roles: []string{"student"}})
+		check(svc.EnsureProfile(u))
+		check(svc.SetMyEnrollment(u, cid, true))
+		return u
+	}
+	alice, bob := student(1), student(2)
+	const personal = resource.OwnerTypeStudent
+	const shared = resource.OwnerTypeTeam
+	const member = resource.OwnerTypeStudentInTeam
+	makeSet := func(owner resource.ResourceOwnerType, limit int, deps resource.Bindings) int64 {
+		t.Helper()
+		pid := int64(0)
+		if owner == member {
+			pid = 1
+		}
+		set, err := svc.CreateResourceSet(admin, cid, 1, pid, owner, map[string]any{"limit": limit}, deps)
+		check(err)
+		return set.ID
+	}
+	account := makeSet(personal, 1, nil)
+	ns := makeSet(shared, 1, nil)
+	multi := makeSet(shared, 2, nil)
+	for _, bad := range []resource.Bindings{{"bad": ns}, {"namespace": account}, {"namespace": multi}, {"account": ns}, {"namespace": 9999}} {
+		if _, err := svc.CreateResourceSet(admin, cid, 1, 0, member, nil, bad); err == nil {
+			t.Fatal("invalid binding", bad)
+		}
+	}
+	if _, err = svc.CreateResourceSet(admin, newCourse("OTHER"), 1, 0, member, nil, resource.Bindings{"account": account}); !errors.Is(err, resource.ErrDependency) {
+		t.Fatal(err)
+	}
+	if _, err = svc.CreateResourceSet(admin, cid, 1, 0, shared, nil, resource.Bindings{"account": account}); !errors.Is(err, resource.ErrDependency) {
+		t.Fatal(err)
+	}
+	pod := makeSet(member, 1, resource.Bindings{"account": account, "namespace": ns})
+	leaf := makeSet(member, 1, resource.Bindings{"account": account, "member": pod})
+	acquire := func(user context.Context, set int64) resource.Grant {
+		t.Helper()
+		g, err := svc.AcquireGrant(user, cid, set)
+		check(err)
+		return g
+	}
+	process := func(id int64) { t.Helper(); check(svc.ProcessResource(ctx, id)) }
+	get := func(id int64) resource.Resource { t.Helper(); g, err := st.GetResource(ctx, id); check(err); return g }
+	// A back edge would turn a prerequisite into its own descendant.
+	original, err := st.GetResourceSet(ctx, account)
+	check(err)
+	original.Dependencies = resource.Bindings{"account": account}
+	if err = st.UpdateResourceSet(ctx, original); !errors.Is(err, resource.ErrDependency) {
+		t.Fatal("rewired existing set", err)
+	}
+	original.Dependencies = nil
+	original.Spec = []byte(`{"limit":2}`)
+	if err = st.UpdateResourceSet(ctx, original); !errors.Is(err, resource.ErrAmbiguous) {
+		t.Fatal("raised prerequisite limit", err)
+	}
+	a := acquire(alice, account)
+	process(a.ID)
+	if _, err = svc.AcquireGrant(alice, cid, pod); err == nil {
+		t.Fatal("membership grant without a team")
+	}
+	team, err := svc.CreateTeam(alice, course.CreateTeamInput{CourseID: cid, Name: "Alpha"})
+	check(err)
+	_, err = svc.TeamAddMember(admin, team.ID, 2)
+	check(err)
+	_, err = svc.ChangeTeam(admin, cid, course.TeamChange{Action: "finalize", TeamID: team.ID})
+	check(err)
+	n := acquire(bob, ns)
+	if _, err = svc.AcquireGrant(alice, cid, pod); !errors.Is(err, resource.ErrPrerequisite) {
+		t.Fatal("pending namespace", err)
+	}
+	process(n.ID)
+	if _, err = svc.AcquireGrant(bob, cid, pod); !errors.Is(err, resource.ErrPrerequisite) {
+		t.Fatal("used another student's account", err)
+	}
+	p := acquire(alice, pod)
+	if p.Dependencies["account"] != a.ID || p.Dependencies["namespace"] != n.ID || p.TeamID != team.ID || p.OwnerID != 1 {
+		t.Fatal(p)
+	}
+	process(p.ID)
+	l := acquire(alice, leaf)
+	process(l.ID)
+	if get(l.ID).Phase != resource.Active {
+		t.Fatal("driver did not receive bound grants")
+	}
+	grants, err := svc.Grants(bob, cid)
+	check(err)
+	if len(grants) != 1 || grants[0].ID != n.ID {
+		t.Fatal("private grant disclosure", grants)
+	}
+	if err = svc.ReleaseGrant(admin, cid, a.ID, false); !errors.Is(err, resource.ErrDependents) {
+		t.Fatal(err)
+	}
+	if err = svc.RemoveResourceSet(admin, cid, account, resource.Removal{}); !errors.Is(err, resource.ErrDependentSets) {
+		t.Fatal(err)
+	}
+	check(svc.ReleaseGrant(admin, cid, a.ID, true))
+	process(a.ID)
+	process(p.ID)
+	if get(a.ID).Phase != resource.Deleting || get(p.ID).Phase != resource.Deleting {
+		t.Fatal("stale worker deleted a prerequisite")
+	}
+	due, err := st.DueResources(ctx, time.Now())
+	check(err)
+	if len(due) != 1 || due[0].ID != l.ID {
+		t.Fatal("wrong deletion order", due)
+	}
+	process(l.ID)
+	process(p.ID)
+	process(a.ID)
+	if get(n.ID).Phase != resource.Active {
+		t.Fatal("unrelated prerequisite removed")
+	}
+	a = acquire(alice, account)
+	process(a.ID)
+	p = acquire(alice, pod)
+	process(p.ID)
+	_, err = svc.TeamRemoveMember(admin, team.ID, 1)
+	check(err)
+	if get(p.ID).Phase != resource.Deleting || get(a.ID).Phase != resource.Active || get(n.ID).Phase != resource.Active {
+		t.Fatal("membership cleanup crossed scope")
+	}
+	process(p.ID)
+	check(svc.SetMyEnrollment(alice, cid, false))
+	if get(a.ID).Phase != resource.Deleting {
+		t.Fatal("personal grant survived withdrawal")
+	}
+	process(a.ID)
+	b := acquire(bob, account)
+	process(b.ID)
+	p = acquire(bob, pod)
+	process(p.ID)
+	l = acquire(bob, leaf)
+	process(l.ID)
+	wrong := 4
+	if err = svc.RemoveResourceSet(admin, cid, account, resource.Removal{Cascade: true, Expected: &wrong}); !errors.Is(err, resource.ErrSetChanged) {
+		t.Fatal(err)
+	}
+	count := 3
+	check(svc.RemoveResourceSet(admin, cid, account, resource.Removal{Cascade: true, Expected: &count}))
+	if _, err = svc.AcquireGrant(bob, cid, pod); !errors.Is(err, resource.ErrSetDeleting) {
+		t.Fatal(err)
+	}
+	process(b.ID)
+	process(l.ID)
+	process(p.ID)
+	process(b.ID)
+	for _, id := range []int64{account, pod, leaf} {
+		if _, err = st.GetResourceSet(ctx, id); !errors.Is(err, resource.ErrNotFound) {
+			t.Fatal("set survived", id, err)
+		}
+	}
+	if get(n.ID).Phase != resource.Active {
+		t.Fatal("cascade crossed graph")
+	}
+	// A concurrent release either wins and blocks acquisition, or loses
+	// and observes the committed dependent. It cannot succeed alongside it.
+	child := makeSet(shared, 1, resource.Bindings{"namespace": ns})
+	result := make(chan error, 1)
+	go func() { result <- svc.ReleaseGrant(admin, cid, n.ID, false) }()
+	_, acquireErr := svc.AcquireGrant(bob, cid, child)
+	releaseErr := <-result
+	if !(acquireErr == nil && errors.Is(releaseErr, resource.ErrDependents) || errors.Is(acquireErr, resource.ErrPrerequisite) && releaseErr == nil) {
+		t.Fatalf("acquire %v, release %v", acquireErr, releaseErr)
+	}
+}

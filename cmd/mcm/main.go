@@ -113,11 +113,13 @@ func main() {
 	defer cancel()
 
 	_ = srv.Shutdown(ctx)
-	_ = a.Stop(ctx)
+	if err := a.Stop(ctx); err != nil {
+		logger.Error("application shutdown did not complete cleanly")
+	}
 }
 
 func withAuthMiddleware(next http.Handler, issuerURL, browserIssuerURL, clientID string) (http.Handler, error) {
-	skipPaths := []string{"/", "/courses", "/enroll", httpx.LoginPath, httpx.LogoutPath, httpx.CallbackPath, "/livez", "/readyz"}
+	skipPaths := []string{"/", "/courses", "/provisioners", "/enroll", httpx.LoginPath, httpx.LogoutPath, httpx.CallbackPath, "/livez", "/readyz"}
 	skipPaths = append(skipPaths, additionalSkipPaths()...)
 	mw, err := authjwt.New(context.Background(), authjwt.Config{
 		IssuerURL:        issuerURL,

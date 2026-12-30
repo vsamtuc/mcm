@@ -100,6 +100,8 @@
   <main class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
     {{if eq .ContentTemplate "courses_content"}}
       {{template "courses_content" .}}
+    {{else if eq .ContentTemplate "provisioners_content"}}
+      {{template "provisioners_content" .}}
     {{else if eq .ContentTemplate "teams_content"}}
       {{template "teams_content" .}}
     {{else if eq .ContentTemplate "detail_content"}}

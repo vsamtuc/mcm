@@ -10,6 +10,7 @@ import (
 
 	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/resource"
+	"github.com/vsamtuc/mcm/pkg/store"
 )
 
 type teamReader interface {
@@ -162,6 +163,9 @@ func persistTeam(ctx context.Context, tx *sql.Tx, old, next course.Team, actor i
 		if slices.Contains(next.Members, id) {
 			continue
 		}
+		if err := reclaimStudent(ctx, tx, next.CourseID, id, next.ID); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM team_memberships WHERE team_id=$1 AND student_id=$2", next.ID, id); err != nil {
 			return err
 		}
@@ -185,44 +189,116 @@ func persistTeam(ctx context.Context, tx *sql.Tx, old, next course.Team, actor i
 }
 
 // Lock the same course as disbandment and instructor membership changes.
-func (s *Store) AcquireTeamResource(ctx context.Context, cid, sid int64, r resource.Resource) (resource.Resource, error) {
+func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resource.Resource, build store.BuildGrantSpec) (resource.Resource, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return resource.Resource{}, err
 	}
 	defer tx.Rollback()
-	if _, err = lockedCourse(ctx, tx, cid); err != nil {
+	c, err := lockedCourse(ctx, tx, cid)
+	if err != nil {
 		return resource.Resource{}, err
 	}
-	var status string
-	err = tx.QueryRowContext(ctx, `SELECT t.status FROM teams t
- JOIN team_memberships m ON m.team_id=t.id
- JOIN course_enrollments e ON e.course_id=t.course_id AND e.student_id=m.student_id
- WHERE t.course_id=$1 AND t.id=$2 AND m.student_id=$3`, cid, r.OwnerID, sid).Scan(&status)
+	set := resource.ResourceSet{CourseID: cid, ID: r.ResourceSetID}
+	err = tx.QueryRowContext(ctx, `SELECT spec,owner_type,deleting,`+setBindings+` FROM resource_sets WHERE course_id=$1 AND id=$2 FOR SHARE`, cid, r.ResourceSetID).Scan(&set.Spec, &set.OwnerType, &set.Deleting, bindings{&set.Dependencies})
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.Resource{}, course.ErrForbidden
 	}
 	if err != nil {
 		return resource.Resource{}, err
 	}
-	if status != course.Finalized {
-		return resource.Resource{}, course.ErrFinalizedOnly
+	if !set.OwnerType.Supported() {
+		return resource.Resource{}, course.ErrForbidden
 	}
-	err = tx.QueryRowContext(ctx, `INSERT INTO resources(resource_set_id,resource_class_id,owner_id,spec)
- SELECT id,resource_class_id,$3,coalesce($4::jsonb,'{}') FROM resource_sets WHERE course_id=$1 AND id=$2 AND owner_type='Team'
- RETURNING id,resource_class_id,spec,status,created_at,last_updated`, cid, r.ResourceSetID, r.OwnerID, r.Spec).Scan(&r.ID, &r.ResourceClassID, &r.Spec, &r.Status, &r.CreatedAt, &r.LastUpdated)
+	student := resource.StudentInfo{ID: sid}
+	err = tx.QueryRowContext(ctx, `SELECT s.username FROM students s JOIN course_enrollments e ON s.id=e.student_id WHERE e.course_id=$1 AND s.id=$2`, cid, sid).Scan(&student.Username)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.Resource{}, course.ErrForbidden
 	}
 	if err != nil {
 		return resource.Resource{}, err
+	}
+	var t course.Team
+	if set.OwnerType != resource.OwnerTypeStudent {
+		t.ID = tid
+		err = tx.QueryRowContext(ctx, `SELECT t.status,t.name FROM teams t JOIN team_memberships m ON m.team_id=t.id
+ WHERE t.course_id=$1 AND t.id=$2 AND m.student_id=$3`, cid, t.ID, sid).Scan(&t.Status, &t.Name)
+		if errors.Is(err, sql.ErrNoRows) {
+			return resource.Resource{}, course.ErrForbidden
+		}
+		if err != nil {
+			return resource.Resource{}, err
+		}
+		if t.Status != course.Finalized {
+			return resource.Resource{}, course.ErrFinalizedOnly
+		}
+	}
+	r.OwnerID, r.TeamID = set.OwnerType.Scope(sid, t.ID)
+	var used int
+	err = tx.QueryRowContext(ctx, `SELECT count(*) FROM resources WHERE resource_set_id=$1 AND owner_id=$2 AND COALESCE(team_id,0)=$3`, set.ID, r.OwnerID, r.TeamID).Scan(&used)
+	if err != nil {
+		return resource.Resource{}, err
+	}
+	if set.Deleting {
+		return resource.Resource{}, resource.ErrSetDeleting
+	}
+	limit, err := set.OwnerLimit()
+	if err != nil {
+		return resource.Resource{}, err
+	}
+	if used >= limit {
+		return resource.Resource{}, resource.ErrLimit
+	}
+	if err = tx.QueryRowContext(ctx, "SELECT nextval(pg_get_serial_sequence('resources','id'))").Scan(&r.ID); err != nil {
+		return resource.Resource{}, err
+	}
+	deps, err := bindGrants(ctx, tx, set, &r, sid, t.ID)
+	if err != nil {
+		return resource.Resource{}, err
+	}
+	if build != nil {
+		info := resource.TeamInfo{ID: t.ID, Name: t.Name}
+		rows, err := tx.QueryContext(ctx, `SELECT s.id,s.username FROM team_memberships m
+ JOIN students s ON s.id=m.student_id WHERE m.team_id=$1 ORDER BY s.id`, t.ID)
+		if err != nil {
+			return resource.Resource{}, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var member resource.StudentInfo
+			if err := rows.Scan(&member.ID, &member.Username); err != nil {
+				return resource.Resource{}, err
+			}
+			info.Members = append(info.Members, member)
+		}
+		if err := rows.Err(); err != nil {
+			return resource.Resource{}, err
+		}
+		r.Spec, err = build(r.ID, c, info, student, deps)
+		if err != nil {
+			return resource.Resource{}, err
+		}
+	}
+	err = tx.QueryRowContext(ctx, `INSERT INTO resources(id,resource_set_id,resource_class_id,owner_id,spec,phase,next_attempt,team_id)
+ SELECT $5,id,resource_class_id,$3,coalesce($4::jsonb,'{}'),COALESCE(NULLIF($6,''),'active'),$7,NULLIF($8::bigint,0) FROM resource_sets WHERE course_id=$1 AND id=$2
+ RETURNING id,resource_class_id,spec,status,created_at,last_updated`, cid, r.ResourceSetID, r.OwnerID, r.Spec, r.ID, r.Phase, r.NextAttempt, r.TeamID).Scan(&r.ID, &r.ResourceClassID, &r.Spec, &r.Status, &r.CreatedAt, &r.LastUpdated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return resource.Resource{}, course.ErrForbidden
+	}
+	if err != nil {
+		return resource.Resource{}, err
+	}
+	for name, id := range r.Dependencies {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO grant_dependencies(grant_id,name,prerequisite_id) VALUES($1,$2,$3)", r.ID, name, id); err != nil {
+			return resource.Resource{}, err
+		}
 	}
 	return r, tx.Commit()
 }
 
 func checkTeamRelease(ctx context.Context, tx *sql.Tx, cid, tid int64) error {
 	var owned bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM resources r JOIN resource_sets rs ON rs.id=r.resource_set_id WHERE rs.course_id=$1 AND rs.owner_type='Team' AND ($2::bigint=0 OR r.owner_id=$2))`, cid, tid).Scan(&owned)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM resources r JOIN resource_sets rs ON rs.id=r.resource_set_id WHERE rs.course_id=$1 AND ($2::bigint=0 OR (rs.owner_type='Team' AND r.owner_id=$2) OR r.team_id=$2))`, cid, tid).Scan(&owned)
 	if err != nil {
 		return err
 	}

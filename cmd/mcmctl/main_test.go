@@ -8,11 +8,13 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vsamtuc/mcm/internal/auth/devel"
+	"github.com/vsamtuc/mcm/internal/driver"
 	"github.com/vsamtuc/mcm/internal/service"
 	"github.com/vsamtuc/mcm/internal/store/memory"
 	api "github.com/vsamtuc/mcm/internal/transport/http"
@@ -21,7 +23,16 @@ import (
 
 // Run real CLI commands through the HTTP boundary and the application policy.
 func TestWorkflow(t *testing.T) {
-	mux, err := api.NewMux(nil, service.New(memory.New()), api.AuthConfig{DevMode: true})
+	st := memory.New()
+	registry, err := driver.New(driver.Demo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = registry.Sync(t.Context(), st); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.NewWithDrivers(st, nil, registry)
+	mux, err := api.NewMux(nil, svc, api.AuthConfig{DevMode: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +99,72 @@ func TestWorkflow(t *testing.T) {
 	call("professor", "team reject 1 1", "forming")
 	call("student", "team ready 1 1", "pending")
 	call("professor", "team approve 1 1", "finalized")
+	call("professor", "resource classes", "demo")
+	call("professor", "provisioner list", "error:403")
+	call("admin", "provisioner types", "unhealthy")
+	call("admin", "provisioner health 0", "Healthy true")
+	call("admin", "provisioner create demo lab", "Created provisioner 2")
+	call("admin", "provisioner update 2 --name cluster", "OK")
+	call("admin", "provisioner get 2", "cluster")
+	call("professor", "resource provisioners 1 1", "cluster")
+	call("professor", "resource schema 1 set", "Generated name prefix")
+	file := t.TempDir() + "/seed.json"
+	if err := os.WriteFile(file, []byte(`{"prefix":"lab"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	call("student", "resource create-set 1 1", "error:403")
+	call("professor", "resource create-set 1 1 --provisioner 2 --spec "+file, "Created resource set 1")
+	call("student", "--json resource sets 1", `"limit":1`)
+	call("student", "team acquire 1 1 1", "Resource 1 · pending")
+	if err := svc.ProcessResource(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	call("student", "team get 1 1", "Resource 1 · active")
+	call("student", "team acquire 1 1 1", "error:409")
+	call("professor", "team release 1 1 1 --yes", "deleting")
+	if err := svc.ProcessResource(t.Context(), 1); err != nil {
+		t.Fatal(err)
+	}
+	call("student", "team acquire 1 1 1", "Resource 2 · pending")
+	if err := svc.ProcessResource(t.Context(), 2); err != nil {
+		t.Fatal(err)
+	}
+	call("student", "team get 1 1", "Resource 2 · active")
+	call("professor", "resource remove-set 1 1", "error:use resource remove-set")
+	call("student", "resource remove-set 1 1 --yes", "error:403")
+	call("professor", "resource remove-set 1 1 --yes", "OK")
+	call("professor", "resource sets 1", "removing")
+	call("admin", "provisioner remove 2 --yes", "error:409")
+	call("student", "team acquire 1 1 1", "error:409")
+	if err := svc.ProcessResource(t.Context(), 2); err != nil {
+		t.Fatal(err)
+	}
+	call("professor", "--json resource sets 1", "[]")
+	call("admin", "provisioner remove 2 --yes", "OK")
 	call("student", "team leave 1 1", "error:409")
+	call("professor", "resource create-set 1 1 --owner student", "Created resource set 2")
+	call("professor", "resource create-set 1 1 --owner team", "Created resource set 3")
+	call("professor", "resource create-set 1 1 --owner student-in-team --depends account=2 --depends namespace=3", "Created resource set 4")
+	call("student", "resource acquire 1 4", "error:409")
+	for _, id := range []int64{3, 4, 5} {
+		call("student", fmt.Sprintf("resource acquire 1 %d", id-1), "pending")
+		if err := svc.ProcessResource(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call("student", "--json resource grants 1", `"account":3`)
+	call("professor", "resource release 1 3 --yes", "error:409")
+	call("professor", "resource release 1 3 --cascade --yes", "OK")
+	for _, id := range []int64{5, 3} {
+		if err := svc.ProcessResource(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call("professor", "resource remove-set 1 3 --yes", "error:409")
+	call("professor", "resource remove-set 1 3 --cascade --yes", "OK")
+	if err := svc.ProcessResource(t.Context(), 4); err != nil {
+		t.Fatal(err)
+	}
 	call("admin", "team disband 1 1 --yes", "disbanded")
 	call("admin", "--json team list 1", "disbanded")
 	call("student", "--json team list 1", "[]")

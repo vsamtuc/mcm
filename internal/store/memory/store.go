@@ -15,6 +15,7 @@ import (
 
 // Store is an in-memory implementation of store.Store for local development.
 type Store struct {
+	busy              sync.Map
 	mu                sync.RWMutex
 	nextCourseID      int64
 	nextProfessorID   int64
@@ -191,6 +192,13 @@ func (s *Store) DeleteCourse(ctx context.Context, id int64) error {
 	if err := s.checkTeamRelease(ctx, id, 0); err != nil {
 		return err
 	}
+	s.resources.mu.Lock()
+	for setID, set := range s.resources.sets {
+		if set.CourseID == id {
+			delete(s.resources.sets, setID)
+		}
+	}
+	s.resources.mu.Unlock()
 	delete(s.courses, id)
 	delete(s.enrollments, id)
 	for tid, t := range s.teams {
@@ -415,11 +423,11 @@ func (s *Store) UpdateResourceSet(ctx context.Context, rs resource.ResourceSet) 
 	return s.resources.UpdateResourceSet(ctx, rs)
 }
 
-func (s *Store) DeleteResourceSet(ctx context.Context, id int64) error {
+func (s *Store) RemoveResourceSet(ctx context.Context, courseID, id int64, opts resource.Removal) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return s.resources.DeleteResourceSet(ctx, id)
+	return s.resources.RemoveResourceSet(ctx, courseID, id, opts)
 }
 
 func (s *Store) CreateResource(ctx context.Context, r resource.Resource) (resource.Resource, error) {

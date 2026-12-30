@@ -2,7 +2,7 @@
 
 MCM manages courses, teams and access to shared infrastructure. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the application boundaries, open
-enrollment and proposed resource drivers.
+enrollment and resource drivers.
 
 ## Command line
 
@@ -113,6 +113,78 @@ work. Managers must release all team resources before disbandment or
 course deletion. Disbandment retains history and frees the students and
 name for a new team with a new ID and its own allocations.
 
+### Provisioners
+
+Admins can open **Provisioners** to create, inspect, edit and remove targets
+or check health. The built-in **Null** target (ID 0) is read-only. Use it for
+classes that need no external service. The demo class also accepts targets
+of type `demo`. Create one with `{"name":"lab","type":"demo","spec":{}}`.
+Set its spec to `{"unhealthy":true}` to simulate a failed health check.
+
+| Method | Admin endpoint | Purpose |
+| --- | --- | --- |
+| GET | `/api/provisioner-types` | List types and JSON Schemas |
+| GET, POST | `/api/provisioners` | List targets or create one |
+| GET, PUT, DELETE | `/api/provisioners/{id}` | Inspect, change name or spec, or remove |
+| POST | `/api/provisioners/{id}/health` | Check health on demand (503 on failure) |
+
+An omitted spec on update preserves the existing configuration. Type is
+immutable. Changes affect all sets sharing the provisioner on their next
+operation. A busy target, duplicate name or attempt to remove a referenced
+target returns HTTP 409. Wait for set cleanup to finish before removal.
+
+### Resource sets and dependencies
+
+On the managed course page, open **Resource sets** and choose the class and
+owner. `Student` requires enrollment. `Team` and `StudentInTeam` also require
+membership in a finalized team. The latter creates a personal allocation
+within that team. Choose a provisioner and a positive limit per owner.
+Only sets with limit 1 can be prerequisites.
+
+For example, create a student account set and a team namespace set. If
+their IDs are 14 and 22, create a `StudentInTeam` demo set with `account`
+bound to 14 and `namespace` bound to 22. The equivalent request body is
+
+```json
+{"class_id":1,"owner_type":"StudentInTeam","dependencies":{"account":14,"namespace":22}}
+```
+
+On **Teams**, a student acquires their account and a team member acquires the
+shared namespace. Wait for both to become active before requesting the
+membership grant. The demo driver simulates these steps. The optional
+`member` input can also reference another membership set.
+
+Managers can release individual grants or remove sets. A prerequisite
+returns HTTP 409 while dependents exist. Explicit cascade includes all direct
+and indirect dependents. Review the affected set IDs and grant count before
+confirming a set cascade. Releasing a grant preserves the set. Membership
+removal reclaims that student's membership grants. Withdrawal also reclaims
+personal grants. Both preserve shared team grants.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/api/resource-classes/{id}/schemas/{kind}` | Export a JSON Schema for `set`, `resource` or `status` |
+| GET | `/api/resource-classes` | Discover supported classes and versions when signed in |
+| GET | `/api/courses/{id}/provisioners?class_id=1` | Discover compatible IDs, names and types as a course manager |
+| GET | `/api/courses/{id}/team-sets` | List all owner types and bindings. Managers also see removal previews |
+| GET | `/api/courses/{id}/grants` | List grants visible to the caller |
+| POST | `/api/courses/{id}/team-sets/{set}/acquire` | Request a grant for the signed-in student or their team |
+| DELETE | `/api/courses/{id}/grants/{grant}` | Release a grant as a manager |
+| POST | `/api/courses/{id}/team-sets` | Create a set as a manager with e.g. `{"class_id":1,"limit":2}` |
+| DELETE | `/api/courses/{id}/team-sets/{set}` | Request permanent removal of the set and all its grants as a manager (HTTP 202) |
+
+Append `?cascade=true` to either DELETE endpoint to include dependents.
+The existing `team-sets` path supports all three owner types. The default
+`owner_type` is `Team`. Set `provisioner_id` when creating a set. Omitting it selects Null (ID 0).
+The optional `spec` object accepts a demo name prefix and a flag to
+simulate delayed completion. For example, submit
+`{"class_id":1,"limit":2,"spec":{"prefix":"lab","deferred":true}}`.
+The create response includes the new set ID. Team responses include the
+limit and a phase for each resource ID. A full set returns HTTP 409 on
+acquisition. Apply and release run asynchronously. Refresh the Teams page
+or use `mcmctl team get` to see progress. The worker retries failures
+automatically. Capacity remains occupied until deletion completes.
+
 ### Team API
 
 Use `GET /api/courses/{id}/teams` to list visible teams. Students see their
@@ -157,7 +229,7 @@ historical schema fixture from commit `d5c9da7`.
 ## Database migrations
 
 Outside development mode, MCM requires `DATABASE_URL` and a clean schema at
-**version 4**. The application checks this on startup. Run migrations
+**version 8**. The application checks this on startup. Run migrations
 separately using the [Kubernetes job](deploy/kustomize/README.md) or an
 installed golang-migrate CLI against the intended database.
 
@@ -186,6 +258,22 @@ a positive maximum for each. Legacy pending and active teams become forming,
 except teams with allocations, which become finalized. Historical transition
 times remain unknown. Rolling back loses readiness and policy information
 and requires unique team names across all states, including disbanded teams.
+
+Migration 0005 creates the demo provisioner, links existing demo sets and
+adds durable scheduling and lifecycle fields. Historical grants are preserved
+without scheduling a new apply. Downgrade requires an empty work queue.
+
+Migration 0006 records set removal requests and prevents database cascades
+from discarding grants before driver cleanup. Finish any pending set
+removals before downgrading.
+
+Migration 0007 adds Null and binds previously unassigned sets to it. Existing
+demo bindings are preserved. Downgrading requires the original demo target
+at ID 1 and no demo sets using Null.
+
+Migration 0008 adds membership ownership and named set and grant bindings.
+Existing grants have no dependencies. Before downgrading, remove dependent
+sets and release student and membership demo grants.
 
 Old resources have no recorded owner. Their `owner_id` remains NULL (zero in
 Go) until ownership can be established. The down migration refuses to discard

@@ -3,6 +3,7 @@ package resource
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 var (
@@ -22,11 +23,25 @@ type Store interface {
 	ListResourceSetsByCourse(ctx context.Context, courseID int64) ([]ResourceSet, error)
 	ListResourceSetsByClass(ctx context.Context, resourceClassID int64) ([]ResourceSet, error)
 	UpdateResourceSet(ctx context.Context, rs ResourceSet) error
-	DeleteResourceSet(ctx context.Context, id int64) error
+	RemoveResourceSet(ctx context.Context, courseID, id int64, opts Removal) error
 
 	CreateResource(ctx context.Context, r Resource) (Resource, error)
 	GetResource(ctx context.Context, id int64) (Resource, error)
 	ListResourcesBySet(ctx context.Context, resourceSetID int64) ([]Resource, error)
 	UpdateResource(ctx context.Context, r Resource) error
 	DeleteResource(ctx context.Context, id int64) error
+}
+
+// WorkStore persists desired state before any external operation.
+// WithProvisioner serializes workers across processes without an open transaction.
+type WorkStore interface {
+	ListProvisioners(context.Context) ([]ProvisionerInfo, error)
+	CreateProvisioner(context.Context, ProvisionerRecord) (ProvisionerRecord, error)
+	UpdateProvisioner(context.Context, ProvisionerRecord) error
+	DeleteProvisioner(context.Context, int64) error
+	GetProvisioner(context.Context, int64) (ProvisionerRecord, error)
+	RequestDeletion(context.Context, int64, bool) error
+	DueResources(context.Context, time.Time) ([]Resource, error)
+	WithProvisioner(context.Context, int64, func() error) error
+	SaveProgress(context.Context, Resource) error
 }

@@ -153,11 +153,86 @@ Choose the appropriate action for the team state from `team finalize 1 3`,
 `team approve 1 3`, or `team reject 1 3`. Finalized membership edits keep the
 team finalized. Replacement works even if minimum and maximum are equal.
 
+### Provisioners and resource sets
+
+Admins can inspect the configuration schemas and manage provisioners.
+For a new demo provisioner assigned ID 2, the workflow is
+
+```sh
+mcmctl provisioner types
+mcmctl provisioner list
+echo '{}' | mcmctl provisioner create demo lab --spec -
+mcmctl provisioner get 2
+mcmctl provisioner update 2 --name teaching
+mcmctl provisioner health 2
+mcmctl provisioner remove 2 --yes
+```
+
+Use `--spec FILE` or `--spec -` on update to replace the JSON configuration.
+A provisioner must be unused before removal. Null (ID 0) is read-only.
+
+Course managers can offer a simulated resource to each finalized team.
+For example, if the demo class ID is 1 and the course ID is 3, run
+
+```sh
+mcmctl resource classes
+mcmctl resource provisioners 3 1
+mcmctl resource schema 1 set > set.schema.json
+echo '{"prefix":"lab","deferred":true}' > set.json
+mcmctl resource create-set 3 1 --provisioner 0 --limit 2 --spec set.json
+mcmctl resource sets 3
+```
+
+Omit `--provisioner` to select Null. Omit `--limit` for one allocation per team. Each set has its own limit.
+Use `--spec -` to read JSON from standard input. The demo flag `deferred`
+requests a second step for apply and delete. The schema command also
+accepts `resource` and `status`. Use `team get` to check progress after
+acquisition and release. A grant holds capacity until deletion completes.
+
 For a finalized team, `team get` shows available resource set IDs and existing
 allocations. As a member run `mcmctl team acquire 1 3 5` to request a resource
 from set 5. As a manager release an allocation by resource ID with
 `mcmctl team release 1 3 12 --yes`. After releasing all allocations,
 `mcmctl team disband 1 3 --yes` permanently retires the team.
+
+### Named dependencies
+
+Use `resource classes` to see each input's class, version and owner.
+The following example assumes course 3, demo class 1 and newly created
+set IDs 14, 22 and 47. As the course manager, run
+
+```sh
+mcmctl resource create-set 3 1 --owner student
+mcmctl resource create-set 3 1 --owner team
+mcmctl resource create-set 3 1 --owner student-in-team \
+  --depends account=14 --depends namespace=22
+mcmctl resource sets 3
+```
+
+Each prerequisite set must have a limit of one per owner. Students request
+their own accounts. One member of a finalized team requests its namespace.
+
+```sh
+mcmctl resource acquire 3 14
+mcmctl resource acquire 3 22
+mcmctl resource grants 3
+```
+
+Once both grants are active, run `mcmctl resource acquire 3 47`.
+Use `mcmctl --json resource grants 3` to inspect the exact bindings.
+A manager can release grant 12 with `mcmctl resource release 3 12 --yes`.
+Add `--cascade` to release all grants depending on it. The sets remain.
+
+### Remove a resource set
+
+As a course manager, review the resource count with `mcmctl resource sets 3`.
+To permanently remove set 5 from course 3 **and delete all its resources
+across all teams**, run `mcmctl resource remove-set 3 5 --yes`. The command
+acknowledges the request. Repeat the listing to see the remaining count.
+If other sets require this one, review the removal preview in
+`mcmctl resource sets 3`. Use `mcmctl resource remove-set 3 5 --cascade --yes`
+to permanently delete the dependent sets and their grants as well. Each set
+disappears once its grants and dependent sets are gone.
 
 ## Manage roles as an MCM admin
 

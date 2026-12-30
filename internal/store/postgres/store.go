@@ -387,8 +387,8 @@ func (s *Store) UpdateResourceSet(ctx context.Context, rs resource.ResourceSet) 
 	return s.resources.UpdateResourceSet(ctx, rs)
 }
 
-func (s *Store) DeleteResourceSet(ctx context.Context, id int64) error {
-	return s.resources.DeleteResourceSet(ctx, id)
+func (s *Store) RemoveResourceSet(ctx context.Context, courseID, id int64, opts resource.Removal) error {
+	return s.resources.RemoveResourceSet(ctx, courseID, id, opts)
 }
 
 func (s *Store) CreateResource(ctx context.Context, r resource.Resource) (resource.Resource, error) {
@@ -643,6 +643,9 @@ func (s *Store) setEnrollment(ctx context.Context, courseID, studentID int64, en
 			if _, err = tx.ExecContext(ctx, "DELETE FROM team_memberships WHERE team_id=$1 AND student_id=$2", team.ID, studentID); err != nil {
 				return err
 			}
+		}
+		if err = reclaimStudent(ctx, tx, courseID, studentID, 0); err != nil {
+			return err
 		}
 		if err = cancelInvites(ctx, tx, courseID, studentID); err != nil {
 			return err

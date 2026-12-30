@@ -43,6 +43,21 @@ const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
   roster list COURSE [--unassigned]
   roster add COURSE STUDENT | roster remove COURSE STUDENT
 
+  provisioner types|list
+  provisioner get|health ID
+  provisioner create TYPE NAME [--spec FILE|-]
+  provisioner update ID [--name NAME] [--spec FILE|-]
+  provisioner remove ID --yes
+  resource provisioners COURSE CLASS
+  resource classes
+  resource sets COURSE
+  resource grants COURSE
+  resource acquire COURSE SET
+  resource release COURSE GRANT [--cascade] --yes
+  resource remove-set COURSE SET [--cascade] --yes  (deletes all resources in the set)
+  resource schema CLASS set|resource|status
+  resource create-set COURSE CLASS [--owner team|student|student-in-team]
+      [--depends NAME=SET]... [--provisioner ID] [--limit N] [--spec FILE|-]
   team list COURSE [--status forming|pending|finalized|disbanded]
   team get COURSE TEAM
   team create COURSE NAME
@@ -55,7 +70,7 @@ const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
   team replace COURSE TEAM OLD_STUDENT NEW_STUDENT
   team disband COURSE TEAM --yes
   team acquire COURSE TEAM SET
-  team release COURSE TEAM RESOURCE --yes
+  team release COURSE TEAM RESOURCE [--cascade] --yes
 
   user get USERNAME
   user grant UUID student|professor|admin

@@ -8,6 +8,7 @@ import (
 
 	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/resource"
+	"github.com/vsamtuc/mcm/pkg/store"
 )
 
 func copyTeam(t course.Team) course.Team {
@@ -56,6 +57,7 @@ func (s *Store) dropTeamLocked(cid, sid int64, self bool) error {
 			}
 		}
 	}
+	s.reclaimStudent(cid, sid, 0)
 	for id, t := range s.teams {
 		if t.CourseID != cid || t.Status == course.Disbanded {
 			continue
@@ -111,26 +113,90 @@ func (s *Store) ApplyTeamChange(ctx context.Context, cid, actor int64, m course.
 			}
 		}
 	}
+	for _, sid := range s.teams[t.ID].Members {
+		if !slices.Contains(t.Members, sid) {
+			s.reclaimStudent(cid, sid, t.ID)
+		}
+	}
 	s.teams[t.ID] = t
 	return copyTeam(t), nil
 }
 
-func (s *Store) AcquireTeamResource(ctx context.Context, cid, sid int64, r resource.Resource) (resource.Resource, error) {
+func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resource.Resource, build store.BuildGrantSpec) (resource.Resource, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t, ok := s.teams[r.OwnerID]
-	_, enrolled := s.enrollments[cid][sid]
-	if !ok || t.CourseID != cid || !enrolled || !slices.Contains(t.Members, sid) {
-		return resource.Resource{}, course.ErrForbidden
-	}
-	if t.Status != course.Finalized {
-		return resource.Resource{}, course.ErrFinalizedOnly
-	}
 	set, err := s.resources.GetResourceSet(ctx, r.ResourceSetID)
-	if err != nil || set.CourseID != cid || set.OwnerType != resource.OwnerTypeTeam {
+	_, enrolled := s.enrollments[cid][sid]
+	if err != nil || set.CourseID != cid || !set.OwnerType.Supported() || !enrolled {
 		return resource.Resource{}, course.ErrForbidden
 	}
-	return s.resources.CreateResource(ctx, r)
+	var t course.Team
+	if set.OwnerType != resource.OwnerTypeStudent {
+		t = s.teams[tid]
+		if t.CourseID != cid || !slices.Contains(t.Members, sid) {
+			return resource.Resource{}, course.ErrForbidden
+		}
+		if t.Status != course.Finalized {
+			return resource.Resource{}, course.ErrFinalizedOnly
+		}
+	}
+	r.OwnerID, r.TeamID = set.OwnerType.Scope(sid, t.ID)
+	if set.Deleting {
+		return resource.Resource{}, resource.ErrSetDeleting
+	}
+	limit, err := set.OwnerLimit()
+	if err != nil {
+		return resource.Resource{}, err
+	}
+	items, err := s.resources.ListResourcesBySet(ctx, set.ID)
+	if err != nil {
+		return resource.Resource{}, err
+	}
+	for _, item := range items {
+		if item.OwnerID == r.OwnerID && item.TeamID == r.TeamID {
+			limit--
+		}
+	}
+	if limit <= 0 {
+		return resource.Resource{}, resource.ErrLimit
+	}
+	rs := s.resources
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if live, ok := rs.sets[set.ID]; !ok || live.Deleting {
+		return resource.Resource{}, resource.ErrSetDeleting
+	}
+	var candidates []resource.Resource
+	for _, item := range rs.resources {
+		target := rs.sets[item.ResourceSetID]
+		owner, team := target.OwnerType.Scope(sid, t.ID)
+		if !target.Deleting && target.CourseID == cid && item.OwnerID == owner && item.TeamID == team {
+			candidates = append(candidates, item)
+		}
+	}
+	ids, deps, err := resource.Resolve(set.Dependencies, candidates)
+	if err != nil {
+		return resource.Resource{}, err
+	}
+	r.Dependencies = ids
+	if build != nil {
+		r.ID = rs.nextResourceID
+		rs.nextResourceID++
+		info := resource.TeamInfo{ID: t.ID, Name: t.Name}
+		for _, memberID := range t.Members {
+			st, ok := s.students[memberID]
+			if !ok {
+				return resource.Resource{}, course.ErrNotFound
+			}
+			info.Members = append(info.Members, resource.StudentInfo{ID: memberID, Username: st.FullName})
+		}
+		slices.SortFunc(info.Members, func(a, b resource.StudentInfo) int { return cmp.Compare(a.ID, b.ID) })
+		r.Spec, err = build(r.ID, s.courses[cid], info, resource.StudentInfo{ID: sid, Username: s.students[sid].FullName}, deps)
+		if err != nil {
+			return resource.Resource{}, err
+		}
+	}
+	return rs.createResource(r)
 }
 
 func (s *Store) checkTeamRelease(ctx context.Context, cid, tid int64) error {
@@ -139,18 +205,28 @@ func (s *Store) checkTeamRelease(ctx context.Context, cid, tid int64) error {
 		return err
 	}
 	for _, set := range sets {
-		if set.OwnerType != resource.OwnerTypeTeam {
-			continue
-		}
+
 		items, err := s.resources.ListResourcesBySet(ctx, set.ID)
 		if err != nil {
 			return err
 		}
 		for _, item := range items {
-			if tid == 0 || item.OwnerID == tid {
+			if tid == 0 || set.OwnerType == resource.OwnerTypeTeam && item.OwnerID == tid || item.TeamID == tid {
 				return course.ErrTeamResources
 			}
 		}
 	}
 	return nil
+}
+
+func (s *Store) reclaimStudent(cid, sid, tid int64) {
+	r := s.resources
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, item := range r.resources {
+		set := r.sets[item.ResourceSetID]
+		if set.CourseID == cid && item.OwnerID == sid && ((tid == 0 && set.OwnerType == resource.OwnerTypeStudent) || (set.OwnerType == resource.OwnerTypeStudentInTeam && (tid == 0 || item.TeamID == tid))) {
+			r.resources[id] = requestRemoval(item, time.Now())
+		}
+	}
 }

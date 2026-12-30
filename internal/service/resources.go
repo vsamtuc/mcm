@@ -21,7 +21,7 @@ func (s *Service) AllocateResource(ctx context.Context, resourceSetID int64, spe
 	if err != nil {
 		return resource.Resource{}, err
 	}
-	if set.OwnerType == resource.OwnerTypeTeam {
+	if set.OwnerType == resource.OwnerTypeTeam || set.OwnerType == resource.OwnerTypeStudentInTeam {
 		teams, err := s.store.StudentTeamIDs(ctx, set.CourseID, id)
 		if err != nil {
 			return resource.Resource{}, err
@@ -32,17 +32,20 @@ func (s *Service) AllocateResource(ctx context.Context, resourceSetID int64, spe
 		if err := s.requireEnrollment(ctx, set.CourseID, id); err != nil {
 			return resource.Resource{}, err
 		}
-		return s.acquireTeam(ctx, set.CourseID, teams[0], id, set.ID, spec)
+		return s.acquireGrant(ctx, set.CourseID, teams[0], id, set.ID, spec)
 	} else if set.OwnerType != resource.OwnerTypeStudent {
 		return resource.Resource{}, course.ErrForbidden
 	}
-	return s.createOwnedResource(ctx, set, id, spec)
+	return s.acquireGrant(ctx, set.CourseID, 0, id, set.ID, spec)
 }
 
 func (s *Service) AllocateResourceForOwner(ctx context.Context, resourceSetID int64, ownerID int64, spec map[string]interface{}) (resource.Resource, error) {
 	set, err := s.managedSet(ctx, resourceSetID)
 	if err != nil {
 		return resource.Resource{}, err
+	}
+	if set.OwnerType == resource.OwnerTypeStudent {
+		return s.acquireGrant(ctx, set.CourseID, 0, ownerID, set.ID, spec)
 	}
 	return s.createOwnedResource(ctx, set, ownerID, spec)
 }
@@ -56,13 +59,9 @@ func (s *Service) createOwnedResource(ctx context.Context, set resource.Resource
 		if ownerID != set.CourseID {
 			return resource.Resource{}, course.ErrForbidden
 		}
-	case resource.OwnerTypeTeam:
-		// Only a team member may explicitly request an allocation.
+	case resource.OwnerTypeTeam, resource.OwnerTypeStudentInTeam, resource.OwnerTypeStudent:
+		// Only the owner may request an allocation.
 		return resource.Resource{}, course.ErrForbidden
-	case resource.OwnerTypeStudent:
-		if err := s.requireEnrollment(ctx, set.CourseID, ownerID); err != nil {
-			return resource.Resource{}, err
-		}
 	default:
 		return resource.Resource{}, fmt.Errorf("unsupported owner type %q", set.OwnerType)
 	}
@@ -80,11 +79,21 @@ func (s *Service) createOwnedResource(ctx context.Context, set resource.Resource
 }
 
 func (s *Service) ReleaseResource(ctx context.Context, resourceID int64) error {
+	return s.releaseResource(ctx, resourceID, false)
+}
+func (s *Service) releaseResource(ctx context.Context, resourceID int64, cascade bool) error {
 	r, err := s.store.GetResource(ctx, resourceID)
 	if err != nil {
 		return err
 	}
-	if _, err := s.managedSet(ctx, r.ResourceSetID); err != nil {
+	set, err := s.managedSet(ctx, r.ResourceSetID)
+	if err != nil {
+		return err
+	}
+	if set.OwnerType.Supported() {
+		if err = s.store.RequestDeletion(ctx, r.ID, cascade); err == nil {
+			s.notify()
+		}
 		return err
 	}
 	return s.store.DeleteResource(ctx, resourceID)
@@ -126,7 +135,7 @@ func (s *Service) ListResourcesByStudent(ctx context.Context, studentID int64) (
 		sets = append(sets, courseSets...)
 	}
 	return s.listResourcesForSets(ctx, sets, func(kind resource.ResourceOwnerType, ownerID int64) bool {
-		return kind == resource.OwnerTypeStudent && ownerID == studentID
+		return (kind == resource.OwnerTypeStudent || kind == resource.OwnerTypeStudentInTeam) && ownerID == studentID
 	})
 }
 
@@ -185,7 +194,7 @@ func (s *Service) resourceVisibility(ctx context.Context, courseID int64) (owner
 		return nil, err
 	}
 	return func(kind resource.ResourceOwnerType, ownerID int64) bool {
-		return kind == resource.OwnerTypeStudent && ownerID == id ||
+		return (kind == resource.OwnerTypeStudent || kind == resource.OwnerTypeStudentInTeam) && ownerID == id ||
 			kind == resource.OwnerTypeTeam && slices.Contains(teams, ownerID)
 	}, nil
 }
@@ -209,7 +218,7 @@ func (s *Service) ListResourcesBySet(ctx context.Context, resourceSetID int64) (
 	return s.store.ListResourcesBySet(ctx, resourceSetID)
 }
 
-func (s *Service) CreateResourceSet(ctx context.Context, courseID int64, rcID int64, ownerType resource.ResourceOwnerType, spec map[string]interface{}) (resource.ResourceSet, error) {
+func (s *Service) CreateResourceSet(ctx context.Context, courseID int64, rcID, provisionerID int64, ownerType resource.ResourceOwnerType, spec map[string]interface{}, deps resource.Bindings) (resource.ResourceSet, error) {
 	if err := s.requireCourseManager(ctx, courseID); err != nil {
 		return resource.ResourceSet{}, err
 	}
@@ -220,11 +229,53 @@ func (s *Service) CreateResourceSet(ctx context.Context, courseID int64, rcID in
 	rs := resource.ResourceSet{
 		CourseID:        courseID,
 		ResourceClassID: rcID,
+		Dependencies:    deps,
 		OwnerType:       ownerType,
 		Spec:            specRaw,
-		Status:          json.RawMessage(`{}`),
+	}
+	if !ownerType.Supported() {
+		return resource.ResourceSet{}, resource.ErrDependency
+	}
+	d, err := s.driverFor(ctx, rs)
+	if err != nil {
+		return resource.ResourceSet{}, err
+	}
+	rs.ProvisionerID = provisionerID
+	p, err := s.store.GetProvisioner(ctx, rs.ProvisionerID)
+	if err != nil {
+		return resource.ResourceSet{}, err
+	}
+	if err = s.drivers.ValidateSet(ctx, d, rs, p); err != nil {
+		return resource.ResourceSet{}, err
+	}
+	for name, id := range deps {
+		target, err := s.store.GetResourceSet(ctx, id)
+		if err != nil || target.CourseID != courseID || target.Deleting || !ownerType.CanUse(target.OwnerType) {
+			return resource.ResourceSet{}, resource.ErrDependency
+		}
+		limit, err := target.OwnerLimit()
+		if err != nil || limit != 1 {
+			return resource.ResourceSet{}, resource.ErrAmbiguous
+		}
+		other, err := s.driverFor(ctx, target)
+		if err != nil || !d.Class().Dependencies[name].Matches(other.Class(), target.OwnerType) {
+			return resource.ResourceSet{}, resource.ErrDependency
+		}
 	}
 	return s.store.CreateResourceSet(ctx, rs)
+}
+
+// RemoveResourceSet closes the set to acquisitions and schedules all outstanding
+// grants for deletion. Only the final confirmed release removes a nonempty set.
+func (s *Service) RemoveResourceSet(ctx context.Context, cid, id int64, opts resource.Removal) error {
+	if err := s.requireCourseManager(ctx, cid); err != nil {
+		return err
+	}
+	if err := s.store.RemoveResourceSet(ctx, cid, id, opts); err != nil {
+		return err
+	}
+	s.notify()
+	return nil
 }
 
 func (s *Service) ListResourceSetsByCourse(ctx context.Context, courseID int64) ([]resource.ResourceSet, error) {
@@ -245,7 +296,20 @@ func (s *Service) ListResourceClasses(ctx context.Context) ([]resource.ResourceC
 	if _, ok := auth.UserFrom(ctx); !ok {
 		return nil, course.ErrUnauthenticated
 	}
-	return s.store.ListResourceClasses(ctx)
+	all, err := s.store.ListResourceClasses(ctx)
+	if err != nil {
+		return all, err
+	}
+	supported := make([]resource.ResourceClass, 0)
+	for _, class := range all {
+		if d, ok := s.drivers.Lookup(class); ok {
+			class.OwnerTypes = d.Class().OwnerTypes
+			class.ProvisionerTypes = d.Class().ProvisionerTypes
+			class.Dependencies = d.Class().Dependencies
+			supported = append(supported, class)
+		}
+	}
+	return supported, nil
 }
 
 func (s *Service) managedSet(ctx context.Context, id int64) (resource.ResourceSet, error) {
@@ -287,4 +351,19 @@ func (s *Service) listResourcesForSets(ctx context.Context, sets []resource.Reso
 		}
 	}
 	return items, nil
+}
+
+func (s *Service) ResourceSchemas(ctx context.Context, id int64) (resource.Schemas, error) {
+	if _, ok := auth.UserFrom(ctx); !ok {
+		return resource.Schemas{}, course.ErrUnauthenticated
+	}
+	c, err := s.store.GetResourceClass(ctx, id)
+	if err != nil {
+		return resource.Schemas{}, err
+	}
+	d, ok := s.drivers.Lookup(c)
+	if !ok {
+		return resource.Schemas{}, course.ErrNotFound
+	}
+	return d.Schemas(), nil
 }

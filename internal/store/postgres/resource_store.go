@@ -4,7 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
 
+	"github.com/vsamtuc/mcm/pkg/course"
 	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
@@ -101,29 +103,57 @@ func (s *ResourceStore) CreateResourceSet(ctx context.Context, rs resource.Resou
 	if rs.Spec == nil {
 		rs.Spec = []byte("{}")
 	}
-	if rs.Status == nil {
-		rs.Status = []byte("{}")
-	}
 
-	err := s.db.QueryRowContext(ctx, `
-        INSERT INTO resource_sets (course_id, resource_class_id, owner_type, spec, status)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return resource.ResourceSet{}, err
+	}
+	defer tx.Rollback()
+	if _, err = lockedCourse(ctx, tx, rs.CourseID); err != nil {
+		return resource.ResourceSet{}, err
+	}
+	// Only an existing, live set can be a prerequisite. Edges are never
+	// added to existing sets, so cycles cannot be constructed.
+	for _, id := range rs.Dependencies {
+		var target resource.ResourceSet
+		err = tx.QueryRowContext(ctx, "SELECT owner_type,spec FROM resource_sets WHERE course_id=$1 AND id=$2 AND NOT deleting FOR SHARE", rs.CourseID, id).Scan(&target.OwnerType, &target.Spec)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && !rs.OwnerType.CanUse(target.OwnerType) {
+			return resource.ResourceSet{}, resource.ErrDependency
+		}
+		if err != nil {
+			return resource.ResourceSet{}, err
+		}
+		if limit, err := target.OwnerLimit(); err != nil || limit != 1 {
+			return resource.ResourceSet{}, resource.ErrAmbiguous
+		}
+	}
+	err = tx.QueryRowContext(ctx, `
+        INSERT INTO resource_sets (course_id, resource_class_id, owner_type, spec, provisioner_id)
         VALUES ($1, $2, $3, $4, $5)
         RETURNING id, created_at, last_updated`,
-		rs.CourseID, rs.ResourceClassID, rs.OwnerType, rs.Spec, rs.Status,
+		rs.CourseID, rs.ResourceClassID, rs.OwnerType, rs.Spec, rs.ProvisionerID,
 	).Scan(&rs.ID, &rs.CreatedAt, &rs.LastUpdated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.ResourceSet{}, resource.ErrNotFound
 	}
-	return rs, err
+	if err != nil {
+		return resource.ResourceSet{}, err
+	}
+	for name, id := range rs.Dependencies {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO set_dependencies(set_id,name,prerequisite_id) VALUES($1,$2,$3)", rs.ID, name, id); err != nil {
+			return resource.ResourceSet{}, err
+		}
+	}
+	return rs, tx.Commit()
 }
 
 func (s *ResourceStore) GetResourceSet(ctx context.Context, id int64) (resource.ResourceSet, error) {
 	var rs resource.ResourceSet
 	err := s.db.QueryRowContext(ctx, `
-        SELECT id, course_id, resource_class_id, owner_type, spec, status, created_at, last_updated
+        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, deleting, created_at, last_updated,`+setBindings+`
         FROM resource_sets
         WHERE id = $1`, id,
-	).Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.Status, &rs.CreatedAt, &rs.LastUpdated)
+	).Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies})
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.ResourceSet{}, resource.ErrNotFound
 	}
@@ -132,7 +162,8 @@ func (s *ResourceStore) GetResourceSet(ctx context.Context, id int64) (resource.
 
 func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID int64) ([]resource.ResourceSet, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, course_id, resource_class_id, owner_type, spec, status, created_at, last_updated
+        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, deleting, created_at, last_updated,`+setBindings+`,
+        (SELECT count(*) FROM resources r WHERE r.resource_set_id=resource_sets.id)
         FROM resource_sets
         WHERE course_id = $1
         ORDER BY id`, courseID)
@@ -144,7 +175,7 @@ func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID i
 	var out []resource.ResourceSet
 	for rows.Next() {
 		var rs resource.ResourceSet
-		if err := rows.Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.Status, &rs.CreatedAt, &rs.LastUpdated); err != nil {
+		if err := rows.Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies}, &rs.AllocationCount); err != nil {
 			return nil, err
 		}
 		out = append(out, rs)
@@ -154,7 +185,7 @@ func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID i
 
 func (s *ResourceStore) ListResourceSetsByClass(ctx context.Context, resourceClassID int64) ([]resource.ResourceSet, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, course_id, resource_class_id, owner_type, spec, status, created_at, last_updated
+        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, deleting, created_at, last_updated,`+setBindings+`
         FROM resource_sets
         WHERE resource_class_id = $1
         ORDER BY id`, resourceClassID)
@@ -166,7 +197,7 @@ func (s *ResourceStore) ListResourceSetsByClass(ctx context.Context, resourceCla
 	var out []resource.ResourceSet
 	for rows.Next() {
 		var rs resource.ResourceSet
-		if err := rows.Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.Status, &rs.CreatedAt, &rs.LastUpdated); err != nil {
+		if err := rows.Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies}); err != nil {
 			return nil, err
 		}
 		out = append(out, rs)
@@ -178,43 +209,105 @@ func (s *ResourceStore) UpdateResourceSet(ctx context.Context, rs resource.Resou
 	if rs.Spec == nil {
 		rs.Spec = []byte("{}")
 	}
-	if rs.Status == nil {
-		rs.Status = []byte("{}")
-	}
 
-	err := s.db.QueryRowContext(ctx, `
-        UPDATE resource_sets
-        SET course_id = $1,
-            resource_class_id = $2,
-            owner_type = $3,
-            spec = $4,
-            status = $5,
-            last_updated = NOW()
-        WHERE id = $6
-        RETURNING last_updated`,
-		rs.CourseID, rs.ResourceClassID, rs.OwnerType, rs.Spec, rs.Status, rs.ID,
-	).Scan(&rs.LastUpdated)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = lockedCourse(ctx, tx, rs.CourseID); err != nil {
+		return err
+	}
+	var old resource.Bindings
+	var referenced bool
+	err = tx.QueryRowContext(ctx, `SELECT `+setBindings+`,EXISTS(SELECT FROM set_dependencies WHERE prerequisite_id=$1)
+ FROM resource_sets WHERE id=$1 AND course_id=$2 AND resource_class_id=$3 AND provisioner_id=$4 AND owner_type=$5 AND NOT deleting FOR UPDATE`, rs.ID, rs.CourseID, rs.ResourceClassID, rs.ProvisionerID, rs.OwnerType).Scan(bindings{&old}, &referenced)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.ErrNotFound
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(old, rs.Dependencies) {
+		return resource.ErrDependency
+	}
+	if limit, err := rs.OwnerLimit(); referenced && (err != nil || limit != 1) {
+		return resource.ErrAmbiguous
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE resource_sets SET spec=$2,last_updated=now() WHERE id=$1", rs.ID, rs.Spec); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
-func (s *ResourceStore) DeleteResourceSet(ctx context.Context, id int64) error {
-	res, err := s.db.ExecContext(ctx, `
-        DELETE FROM resource_sets
-        WHERE id = $1`, id)
+// Course locking serializes graph changes, acquisitions and cleanup.
+func (s *ResourceStore) RemoveResourceSet(ctx context.Context, cid, id int64, opts resource.Removal) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
+	defer tx.Rollback()
+	if _, err = lockedCourse(ctx, tx, cid); err != nil {
+		if errors.Is(err, course.ErrNotFound) {
+			return resource.ErrNotFound
+		}
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,owner_type,deleting,`+setBindings+`,
+ (SELECT count(*) FROM resources WHERE resource_set_id=resource_sets.id)
+ FROM resource_sets WHERE course_id=$1 ORDER BY id FOR UPDATE`, cid)
 	if err != nil {
 		return err
 	}
-	if n == 0 {
-		return resource.ErrNotFound
+	defer rows.Close()
+	var sets []resource.ResourceSet
+	for rows.Next() {
+		var row resource.ResourceSet
+		if err = rows.Scan(&row.ID, &row.OwnerType, &row.Deleting, bindings{&row.Dependencies}, &row.AllocationCount); err != nil {
+			return err
+		}
+		if row.ID == id {
+			if !row.OwnerType.Supported() {
+				return resource.ErrNotFound
+			}
+			if row.Deleting {
+				return nil
+			}
+		}
+		sets = append(sets, row)
 	}
-	return nil
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	plan := resource.Plan(id, sets)
+	if err = plan.Check(opts); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE resource_sets SET deleting=true,last_updated=now() WHERE id=ANY($1)", plan.IDs); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE resources SET desired_state='absent',phase='deleting',generation=generation+1,
+ next_attempt=now(),last_updated=now() WHERE resource_set_id=ANY($1) AND desired_state='present'`, plan.IDs); err != nil {
+		return err
+	}
+	if err = pruneSets(ctx, tx, cid); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func pruneSets(ctx context.Context, tx *sql.Tx, cid int64) error {
+	for {
+		res, err := tx.ExecContext(ctx, `DELETE FROM resource_sets s WHERE s.course_id=$1 AND s.deleting
+ AND NOT EXISTS(SELECT FROM resources WHERE resource_set_id=s.id)
+ AND NOT EXISTS(SELECT FROM set_dependencies WHERE prerequisite_id=s.id)`, cid)
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil || n == 0 {
+			return err
+		}
+	}
 }
 
 func (s *ResourceStore) CreateResource(ctx context.Context, r resource.Resource) (resource.Resource, error) {
@@ -229,7 +322,7 @@ func (s *ResourceStore) CreateResource(ctx context.Context, r resource.Resource)
         INSERT INTO resources (resource_set_id, resource_class_id, owner_id, spec, status)
         SELECT $1, rs.resource_class_id, NULLIF($4::bigint, 0), $2, $3
         FROM resource_sets rs
-        WHERE rs.id = $1
+        WHERE rs.id = $1 AND NOT rs.deleting AND NOT EXISTS(SELECT FROM set_dependencies WHERE set_id=rs.id) FOR SHARE
         RETURNING id, resource_class_id, created_at, last_updated`,
 		r.ResourceSetID, r.Spec, r.Status, r.OwnerID,
 	).Scan(&r.ID, &r.ResourceClassID, &r.CreatedAt, &r.LastUpdated)
@@ -242,10 +335,10 @@ func (s *ResourceStore) CreateResource(ctx context.Context, r resource.Resource)
 func (s *ResourceStore) GetResource(ctx context.Context, id int64) (resource.Resource, error) {
 	var r resource.Resource
 	err := s.db.QueryRowContext(ctx, `
-        SELECT id, resource_set_id, resource_class_id, COALESCE(owner_id, 0), spec, status, created_at, last_updated
+        SELECT id, resource_set_id, resource_class_id, COALESCE(owner_id, 0), COALESCE(team_id,0),spec, status, desired_state,phase,generation,next_attempt, created_at, last_updated,`+grantBindings+`, EXISTS(SELECT FROM grant_dependencies WHERE prerequisite_id=resources.id)
         FROM resources
         WHERE id = $1`, id,
-	).Scan(&r.ID, &r.ResourceSetID, &r.ResourceClassID, &r.OwnerID, &r.Spec, &r.Status, &r.CreatedAt, &r.LastUpdated)
+	).Scan(&r.ID, &r.ResourceSetID, &r.ResourceClassID, &r.OwnerID, &r.TeamID, &r.Spec, &r.Status, &r.DesiredState, &r.Phase, &r.Generation, &r.NextAttempt, &r.CreatedAt, &r.LastUpdated, bindings{&r.Dependencies}, &r.HasDependents)
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.Resource{}, resource.ErrNotFound
 	}
@@ -254,7 +347,7 @@ func (s *ResourceStore) GetResource(ctx context.Context, id int64) (resource.Res
 
 func (s *ResourceStore) ListResourcesBySet(ctx context.Context, resourceSetID int64) ([]resource.Resource, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, resource_set_id, resource_class_id, COALESCE(owner_id, 0), spec, status, created_at, last_updated
+        SELECT id, resource_set_id, resource_class_id, COALESCE(owner_id, 0), COALESCE(team_id,0),spec, status, desired_state,phase,generation,next_attempt, created_at, last_updated,`+grantBindings+`, EXISTS(SELECT FROM grant_dependencies WHERE prerequisite_id=resources.id)
         FROM resources
         WHERE resource_set_id = $1
         ORDER BY id`, resourceSetID)
@@ -266,7 +359,7 @@ func (s *ResourceStore) ListResourcesBySet(ctx context.Context, resourceSetID in
 	var out []resource.Resource
 	for rows.Next() {
 		var r resource.Resource
-		if err := rows.Scan(&r.ID, &r.ResourceSetID, &r.ResourceClassID, &r.OwnerID, &r.Spec, &r.Status, &r.CreatedAt, &r.LastUpdated); err != nil {
+		if err := rows.Scan(&r.ID, &r.ResourceSetID, &r.ResourceClassID, &r.OwnerID, &r.TeamID, &r.Spec, &r.Status, &r.DesiredState, &r.Phase, &r.Generation, &r.NextAttempt, &r.CreatedAt, &r.LastUpdated, bindings{&r.Dependencies}, &r.HasDependents); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -297,19 +390,59 @@ func (s *ResourceStore) UpdateResource(ctx context.Context, r resource.Resource)
 	return err
 }
 
+// Commit the final grant and set deletions together. Lock the parent first
+// so concurrent set removal and individual releases cannot strand an empty set.
 func (s *ResourceStore) DeleteResource(ctx context.Context, id int64) error {
-	res, err := s.db.ExecContext(ctx, `
-        DELETE FROM resources
-        WHERE id = $1`, id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
+	defer tx.Rollback()
+	var cid int64
+	err = tx.QueryRowContext(ctx, `SELECT c.id FROM courses c JOIN resource_sets s ON s.course_id=c.id
+ JOIN resources r ON r.resource_set_id=s.id WHERE r.id=$1 FOR UPDATE OF c`, id).Scan(&cid)
+	if errors.Is(err, sql.ErrNoRows) {
 		return resource.ErrNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM resources WHERE id=$1", id); err != nil {
+		return err
+	}
+	if err = pruneSets(ctx, tx, cid); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// EnsureResourceClass serializes startup across replicas. Historical schemas
+// permit duplicate names, so refuse ambiguous versions without deleting data.
+func (s *Store) EnsureResourceClass(ctx context.Context, c resource.ResourceClass) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "LOCK TABLE resource_classes IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, "UPDATE resource_classes SET description=$3 WHERE name=$1 AND version=$2", c.Name, c.Version, c.Description)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	switch count {
+	case 0:
+		if _, err = tx.ExecContext(ctx, "INSERT INTO resource_classes(name,version,description) VALUES ($1,$2,$3)", c.Name, c.Version, c.Description); err != nil {
+			return err
+		}
+	case 1:
+	default:
+		return resource.ErrConflict
+	}
+	return tx.Commit()
 }

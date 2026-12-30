@@ -85,5 +85,62 @@
       <button class="btn">Add instructor</button>
     </form>
   </div>
+  <div id="resources" class="bg-base-100 rounded-box p-6 space-y-4 shadow-sm">
+    <h2 class="text-xl font-semibold">Resource sets</h2>
+    <p>Students request resources on the Teams page. Team and membership grants require a finalized team. Prerequisite sets must have a limit of one.</p>
+    {{range .TeamSets}}
+      <div class="border-t border-base-300 pt-3 space-y-2">
+        <p><strong>Set #{{.ID}} · {{.Name}} {{.Version}}</strong> · Provisioner {{index $.TargetNames .ProvisionerID}} (#{{.ProvisionerID}}) · {{.OwnerType}} · Limit per owner {{.Limit}}</p>
+        {{range $name,$target := .Dependencies}}<p>Requires {{$name}} · Set #{{$target}}</p>{{end}}
+        {{if .Deleting}}
+          <p role="status">Removal in progress · {{.AllocationCount}} remaining. Refresh to check progress.</p>
+        {{else}}
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <span>Grants · {{.AllocationCount}}</span>
+            <details>
+              <summary class="btn btn-sm btn-outline btn-error">Remove</summary>
+              <form method="post" action="/courses/{{$.Course.ID}}/team-sets/{{.ID}}/remove" class="mt-3 space-y-2">
+                <input type="hidden" name="count" value="{{.Plan.Count}}">
+                <input type="hidden" name="sets" value="{{.Plan.Key}}">
+                {{if gt (len .Plan.IDs) 1}}
+                <input type="hidden" name="cascade" value="yes">
+                <p>Also remove all dependent sets. This permanently deletes sets {{.Plan.IDs}} and their grants.</p>
+                {{else}}<p>Removing set #{{.ID}} permanently deletes all its grants.</p>{{end}}
+                <p>Resources affected · <strong>{{.Plan.Count}}</strong>. This cannot be undone.</p>
+                <button class="btn btn-sm btn-error" name="confirm" value="remove">{{if gt (len .Plan.IDs) 1}}Confirm cascading removal{{else}}Confirm removal{{end}}</button>
+              </form>
+            </details>
+          </div>
+        {{end}}
+      </div>
+    {{else}}<p>No sets configured.</p>{{end}}
+    {{range $class := .Classes}}
+    {{range $owner := .OwnerTypes}}
+    <details class="border-t border-base-300 pt-3">
+    <summary class="cursor-pointer font-semibold">Create {{$class.Name}} {{$class.Version}} · {{$owner}}</summary>
+    <form method="post" action="/courses/{{$.Course.ID}}/team-sets" class="flex flex-wrap items-end gap-3 border-t border-base-300 pt-3">
+      <p class="w-full">{{$class.Description}}</p>
+      <input type="hidden" name="class_id" value="{{$class.ID}}">
+      <input type="hidden" name="owner_type" value="{{$owner}}">
+      <label>Provisioner<select class="select select-bordered block" name="provisioner_id" required>
+        {{range index $.Targets $class.ID}}<option value="{{.ID}}">{{.Name}} · {{.Type}} (#{{.ID}})</option>{{else}}<option value="">No compatible provisioner</option>{{end}}
+      </select></label>
+      {{range $name,$input := $class.Dependencies}}{{if $owner.CanUse $input.Owner}}
+      <label>{{$name}} · {{$input.Class}} {{$input.Version}}
+        <select class="select select-bordered block" name="dependency.{{$name}}" {{if $input.Required}}required{{end}}>
+          <option value="">{{if $input.Required}}Choose a prerequisite{{else}}None (optional){{end}}</option>
+          {{range $.TeamSets}}{{if and (not .Deleting) (eq .Name $input.Class) (eq .Version $input.Version) (eq .OwnerType $input.Owner) (eq .Limit 1)}}
+          <option value="{{.ID}}">Set #{{.ID}} · {{index $.TargetNames .ProvisionerID}}</option>
+          {{end}}{{end}}
+        </select>
+      </label>
+      {{end}}{{end}}
+      <label>Limit per owner<input class="input input-bordered block w-28" type="number" name="limit" value="1" min="1" required></label>
+      <label>Set spec (JSON, optional)<textarea class="textarea textarea-bordered block" name="spec" placeholder='{"prefix":"lab","deferred":true}'></textarea></label>
+      <button class="btn">Create resource set</button>
+    </form>
+    </details>
+    {{end}}{{end}}
+  </div>
 </section>
 {{end}}

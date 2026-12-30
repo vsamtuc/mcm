@@ -104,10 +104,26 @@ type Service interface {
 	/*
 		Resource set management
 	*/
+	ProvisionerTypes(ctx context.Context) ([]resource.ProvisionerType, error)
+	ListProvisioners(ctx context.Context) ([]resource.ProvisionerInfo, error)
+	CourseProvisioners(ctx context.Context, cid, classID int64) ([]resource.ProvisionerInfo, error)
+	Provisioner(ctx context.Context, id int64) (resource.ProvisionerDetail, error)
+	CreateProvisioner(ctx context.Context, in resource.ProvisionerInput) (resource.ProvisionerInfo, error)
+	UpdateProvisioner(ctx context.Context, id int64, in resource.ProvisionerInput) error
+	DeleteProvisioner(ctx context.Context, id int64) error
+	CheckProvisioner(ctx context.Context, id int64) error
+
 	// Create a ResourceSet for the given course and resource class.
 	CreateResourceSet(ctx context.Context,
-		courseID int64, rcID int64, ownerType resource.ResourceOwnerType,
-		spec map[string]interface{}) (resource.ResourceSet, error)
+		courseID int64, rcID, provisionerID int64, ownerType resource.ResourceOwnerType,
+		spec map[string]interface{}, dependencies resource.Bindings) (resource.ResourceSet, error)
+
+	AcquireGrant(ctx context.Context, cid, setID int64) (resource.Grant, error)
+	Grants(ctx context.Context, cid int64) ([]resource.Grant, error)
+	ReleaseGrant(ctx context.Context, cid, id int64, cascade bool) error
+
+	// RemoveResourceSet schedules cleanup of all grants. A non-nil count must match at confirmation.
+	RemoveResourceSet(ctx context.Context, courseID, setID int64, opts resource.Removal) error
 
 	// Return all resource sets associated with a given course. Caller must be
 	// an instructor of the course, or a student enrolled in the course (or an admin).
@@ -123,5 +139,6 @@ type Service interface {
 		Resource classes are defined by the corresponding resource driver operations
 		during initialization. Therefore, we only expose listing as an API operation.
 	*/
+	ResourceSchemas(ctx context.Context, classID int64) (resource.Schemas, error)
 	ListResourceClasses(ctx context.Context) ([]resource.ResourceClass, error)
 }

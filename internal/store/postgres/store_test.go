@@ -3,9 +3,15 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"github.com/vsamtuc/mcm/internal/driver"
+	"github.com/vsamtuc/mcm/internal/service"
+	"github.com/vsamtuc/mcm/pkg/auth"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,7 +141,7 @@ func openDB(t *testing.T, dsn string) *sql.DB {
 
 func applyMigrations(t *testing.T, db *sql.DB) {
 	t.Helper()
-	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql")
+	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql", "0005_resource_engine.up.sql", "0006_set_removal.up.sql", "0007_provisioners.up.sql", "0008_dependencies.up.sql")
 }
 
 func applyFiles(t *testing.T, db *sql.DB, files ...string) {
@@ -187,7 +193,7 @@ func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
  INSERT INTO course_enrollments (course_id,student_id) VALUES (1,1);`); err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db, "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql")
+	applyFiles(t, db, "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql", "0005_resource_engine.up.sql", "0006_set_removal.up.sql", "0007_provisioners.up.sql", "0008_dependencies.up.sql")
 	store := New(db)
 	seedProfessor(t, db)
 	students, err := store.ListStudents(ctx)
@@ -249,7 +255,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db, "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql")
+	applyFiles(t, db, "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql", "0005_resource_engine.up.sql", "0006_set_removal.up.sql", "0007_provisioners.up.sql", "0008_dependencies.up.sql")
 	st := New(db)
 	r, err := st.GetResource(ctx, 1)
 	if err != nil || r.OwnerID != 0 {
@@ -259,7 +265,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 	if err != nil || c.Active {
 		t.Fatalf("legacy course %+v, error %v", c, err)
 	}
-	applyFiles(t, db, "0004_team_lifecycle.down.sql", "0003_enrollment.down.sql", "0002_resource_ownership.down.sql", "0002_resource_ownership.up.sql")
+	applyFiles(t, db, "0008_dependencies.down.sql", "0007_provisioners.down.sql", "0006_set_removal.down.sql", "0005_resource_engine.down.sql", "0004_team_lifecycle.down.sql", "0003_enrollment.down.sql", "0002_resource_ownership.down.sql", "0002_resource_ownership.up.sql")
 }
 
 func TestConcurrentFirstAccess(t *testing.T) {
@@ -302,7 +308,7 @@ func TestEnrollmentWindow(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO courses (code,title,term,add_drop_deadline,team_lock_date) VALUES ('TEST','Test','Fall',NOW(),NOW())`); err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db, "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql")
+	applyFiles(t, db, "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql", "0005_resource_engine.up.sql", "0006_set_removal.up.sql", "0007_provisioners.up.sql", "0008_dependencies.up.sql")
 	s := New(db)
 	const sub = "00000000-0000-0000-0000-000000000022"
 	if err := s.EnsureStudent(ctx, sub, "alex"); err != nil {
@@ -345,7 +351,7 @@ func TestEnrollmentWindow(t *testing.T) {
 	if mine, err := s.StudentCourses(ctx, id); err != nil || len(mine) != 0 {
 		t.Fatalf("courses %v: %v", mine, err)
 	}
-	applyFiles(t, db, "0004_team_lifecycle.down.sql", "0003_enrollment.down.sql")
+	applyFiles(t, db, "0008_dependencies.down.sql", "0007_provisioners.down.sql", "0006_set_removal.down.sql", "0005_resource_engine.down.sql", "0004_team_lifecycle.down.sql", "0003_enrollment.down.sql")
 }
 
 func TestConcurrentTeamInvitations(t *testing.T) {
@@ -459,22 +465,38 @@ func TestTeamLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := resource.Resource{ResourceSetID: set.ID, OwnerID: team.ID}
-	if _, err = s.AcquireTeamResource(ctx, c.ID, 1, r); !errors.Is(err, course.ErrFinalizedOnly) {
+	if _, err = s.AcquireGrant(ctx, c.ID, 1, team.ID, r, nil); !errors.Is(err, course.ErrFinalizedOnly) {
 		t.Fatal(err)
 	}
 	change(0, "approve", 0, "finalized")
 	if rs, err := s.ListResourcesBySet(ctx, set.ID); err != nil || len(rs) != 0 {
 		t.Fatal("automatic allocation")
 	}
-	owned, err := s.AcquireTeamResource(ctx, c.ID, 1, r)
-	if err != nil {
-		t.Fatal(err)
+	build := func(_ int64, _ course.Course, info resource.TeamInfo, _ resource.StudentInfo, _ map[string]resource.Resource) (json.RawMessage, error) {
+		want := []resource.StudentInfo{{ID: 1, Username: "00000000-0000-0000-0000-000000000001"}, {ID: 2, Username: "00000000-0000-0000-0000-000000000002"}}
+		if !slices.Equal(info.Members, want) {
+			t.Errorf("member snapshot = %+v, want %+v", info.Members, want)
+		}
+		return json.RawMessage(`{}`), nil
 	}
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { _, err := s.AcquireGrant(ctx, c.ID, 1, team.ID, r, build); results <- err }()
+	}
+	x, y := <-results, <-results
+	if !(x == nil && errors.Is(y, resource.ErrLimit) || y == nil && errors.Is(x, resource.ErrLimit)) {
+		t.Fatalf("concurrent acquisitions: %v, %v", x, y)
+	}
+	items, err := s.ListResourcesBySet(ctx, set.ID)
+	if err != nil || len(items) != 1 {
+		t.Fatalf("allocations: %v, %v", items, err)
+	}
+	owned := items[0]
 	if err = s.DeleteCourse(ctx, c.ID); !errors.Is(err, course.ErrTeamResources) {
 		t.Fatalf("course deletion: %v", err)
 	}
 	change(0, "replace", 2, "finalized")
-	if _, err = s.AcquireTeamResource(ctx, c.ID, 2, r); !errors.Is(err, course.ErrForbidden) {
+	if _, err = s.AcquireGrant(ctx, c.ID, 2, team.ID, r, nil); !errors.Is(err, course.ErrForbidden) {
 		t.Fatal(err)
 	}
 	if _, err = s.ApplyTeamChange(ctx, c.ID, 0, course.TeamChange{TeamID: team.ID, Action: "disband"}); !errors.Is(err, course.ErrTeamResources) {
@@ -490,5 +512,333 @@ func TestTeamLifecycle(t *testing.T) {
 	replacement, err := s.ApplyTeamChange(ctx, c.ID, 1, course.TeamChange{Action: "create", Name: "A"})
 	if err != nil || replacement.ID == team.ID {
 		t.Fatalf("replacement: %+v %v", replacement, err)
+	}
+}
+
+func TestConcurrentClassRegistration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires postgres")
+	}
+	ctx := t.Context()
+	pg := testpg.Start(ctx, t)
+	db := openDB(t, pg.ConnURI())
+	applyMigrations(t, db)
+	st := New(db)
+	class := resource.ResourceClass{Name: "demo", Version: "v1"}
+	results := make(chan error, 4)
+	for range cap(results) {
+		go func() { results <- st.EnsureResourceClass(ctx, class) }()
+	}
+	for range cap(results) {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := st.ListResourceClasses(ctx)
+	if err != nil || len(all) != 1 {
+		t.Fatalf("classes %v: %v", all, err)
+	}
+	class.Description = "changed"
+	if err := st.EnsureResourceClass(ctx, class); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.GetResourceClass(ctx, all[0].ID)
+	if err != nil || got.Description != class.Description {
+		t.Fatalf("class %v: %v", got, err)
+	}
+}
+
+func TestProvisionerWorkAcrossReplicas(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := t.Context()
+	pg := testpg.Start(ctx, t)
+	db := openDB(t, pg.ConnURI())
+	applyMigrations(t, db)
+	a := New(db)
+	b := New(openDB(t, pg.ConnURI()))
+	err := a.WithProvisioner(ctx, 1, func() error {
+		if err := b.WithProvisioner(ctx, 1, func() error { t.Fatal("same provisioner overlapped"); return nil }); err != nil {
+			return err
+		}
+		ran := false
+		err := b.WithProvisioner(ctx, 2, func() error { ran = true; return nil })
+		if !ran {
+			t.Fatal("different provisioner blocked")
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	if err = b.WithProvisioner(ctx, 1, func() error { ran = true; return nil }); err != nil || !ran {
+		t.Fatal("lock leaked", err)
+	}
+	registry, err := driver.New(driver.Demo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = registry.Sync(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.NewWithDrivers(a, nil, registry)
+	admin := auth.WithUser(ctx, auth.User{Subject: "admin", Roles: []string{"admin"}})
+	c, err := svc.CreateCourse(admin, course.CreateCourseInput{Code: "TEST", Title: "Lab", Term: "Spring", AddDropDeadline: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	alice := auth.WithUser(ctx, auth.User{Subject: "00000000-0000-0000-0000-000000000001", Username: "alice", Roles: []string{"student"}})
+	if err = svc.EnsureProfile(alice); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.SetMyEnrollment(alice, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	team, err := svc.CreateTeam(alice, course.CreateTeamInput{CourseID: c.ID, Name: "Alpha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.ChangeTeam(alice, c.ID, course.TeamChange{Action: "ready", TeamID: team.ID}); err != nil {
+		t.Fatal(err)
+	}
+	set, err := svc.CreateResourceSet(admin, c.ID, 1, 0, resource.OwnerTypeTeam, map[string]interface{}{"prefix": "lab"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := svc.AllocateResource(alice, set.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	due, err := b.DueResources(ctx, time.Now())
+	if err != nil || len(due) != 1 || due[0].ID != item.ID {
+		t.Fatal(due, err)
+	}
+	other := service.NewWithDrivers(b, nil, registry)
+	if err = other.ProcessResource(ctx, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	active, err := a.GetResource(ctx, item.ID)
+	if err != nil || active.Phase != resource.Active || active.NextAttempt != nil || !strings.Contains(string(active.Status), "Applied") || !strings.Contains(string(active.Spec), "lab-") {
+		t.Fatal(active, err)
+	}
+	if err = svc.ReleaseResource(admin, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	// An old apply result must not overwrite newer deletion intent.
+	if err = b.SaveProgress(ctx, active); err != nil {
+		t.Fatal(err)
+	}
+	if err = other.ProcessResource(ctx, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.GetResource(ctx, item.ID); !errors.Is(err, resource.ErrNotFound) {
+		t.Fatal(err)
+	}
+}
+
+func TestUpgradeDemoAllocation(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := t.Context()
+	db := openDB(t, testpg.Start(ctx, t).ConnURI())
+	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql")
+	a := New(db)
+	c, err := a.CreateCourse(ctx, course.CreateCourseInput{Code: "UP", Title: "Lab", Term: "Spring", AddDropDeadline: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(ctx, `WITH class AS (
+ INSERT INTO resource_classes(name,version) VALUES('demo','v1') RETURNING id
+ ), seed AS (
+ INSERT INTO resource_sets(course_id,resource_class_id,owner_type,spec)
+ SELECT $1,id,'Team','{"limit":2}' FROM class RETURNING id,resource_class_id
+ )
+ INSERT INTO resources(resource_set_id,resource_class_id,owner_id,status)
+ SELECT id,resource_class_id,7,'{"name":"demo-1","phase":"ready"}' FROM seed`, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyFiles(t, db, "0005_resource_engine.up.sql", "0006_set_removal.up.sql", "0007_provisioners.up.sql", "0008_dependencies.up.sql")
+	if set, err := a.GetResourceSet(ctx, 1); err != nil || set.ProvisionerID != 1 {
+		t.Fatal("demo binding changed", set, err)
+	}
+	r, err := a.GetResource(ctx, 1)
+	if err != nil || r.OwnerID != 7 || r.NextAttempt != nil || r.Phase != resource.Active {
+		t.Fatal(r, err)
+	}
+	reg, err := driver.New(driver.Demo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := service.NewWithDrivers(a, nil, reg)
+	admin := auth.WithUser(ctx, auth.User{Subject: "admin", Roles: []string{"admin"}})
+	if err = svc.ReleaseResource(admin, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.ProcessResource(ctx, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.GetResource(ctx, 1); !errors.Is(err, resource.ErrNotFound) {
+		t.Fatal(err)
+	}
+}
+
+func TestRemoveResourceSet(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := t.Context()
+	db := openDB(t, testpg.Start(ctx, t).ConnURI())
+	applyMigrations(t, db)
+	st := New(db)
+	reg, err := driver.New(driver.Demo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = reg.Sync(ctx, st); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.NewWithDrivers(st, nil, reg)
+	admin := auth.WithUser(ctx, auth.User{Subject: "admin", Roles: []string{"admin"}})
+	c, err := svc.CreateCourse(admin, course.CreateCourseInput{Code: "LAB", Title: "Lab", Term: "Spring", AddDropDeadline: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := svc.CreateProvisioner(admin, resource.ProvisionerInput{Name: "lab", Type: "demo"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.CheckProvisioner(admin, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.UpdateProvisioner(admin, target.ID, resource.ProvisionerInput{Spec: []byte(`{"unhealthy":true}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.CheckProvisioner(admin, target.ID); !errors.Is(err, resource.ErrUnhealthy) {
+		t.Fatal(err)
+	}
+	if err = svc.UpdateProvisioner(admin, target.ID, resource.ProvisionerInput{Spec: []byte("{}")}); err != nil {
+		t.Fatal(err)
+	}
+	makeSet := func() resource.ResourceSet {
+		set, err := svc.CreateResourceSet(admin, c.ID, 1, target.ID, resource.OwnerTypeTeam, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return set
+	}
+	set, other := makeSet(), makeSet()
+	if err = svc.DeleteProvisioner(admin, target.ID); !errors.Is(err, resource.ErrInUse) {
+		t.Fatal(err)
+	}
+	var users []context.Context
+	for i, name := range []string{"alice", "bob"} {
+		sub := []string{"00000000-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000002"}[i]
+		u := auth.WithUser(ctx, auth.User{Subject: sub, Username: name, Roles: []string{"student"}})
+		users = append(users, u)
+		if err = svc.EnsureProfile(u); err != nil {
+			t.Fatal(err)
+		}
+		if err = svc.SetMyEnrollment(u, c.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		team, err := svc.CreateTeam(u, course.CreateTeamInput{CourseID: c.ID, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = svc.ChangeTeam(u, c.ID, course.TeamChange{Action: "ready", TeamID: team.ID}); err != nil {
+			t.Fatal(err)
+		}
+		r, err := svc.AllocateResource(u, set.ID, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if err = svc.ProcessResource(ctx, r.ID); err != nil {
+				t.Fatal(err)
+			}
+			if err = svc.ReleaseResource(admin, r.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err = db.ExecContext(ctx, "DELETE FROM resource_sets WHERE id=$1", set.ID); err == nil {
+		t.Fatal("database cascaded an unconfirmed cleanup")
+	}
+	one := 1
+	if err = svc.RemoveResourceSet(admin, c.ID, set.ID, resource.Removal{Expected: &one}); !errors.Is(err, resource.ErrSetChanged) {
+		t.Fatal(err)
+	}
+	if err = st.RemoveResourceSet(ctx, c.ID+1, set.ID, resource.Removal{}); !errors.Is(err, resource.ErrNotFound) {
+		t.Fatal(err)
+	}
+	two := 2
+	if err = svc.RemoveResourceSet(admin, c.ID, set.ID, resource.Removal{Expected: &two}); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.RemoveResourceSet(admin, c.ID, set.ID, resource.Removal{}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := st.ListResourcesBySet(ctx, set.ID)
+	if err != nil || len(items) != 2 {
+		t.Fatal(items, err)
+	}
+	for _, item := range items {
+		if item.DesiredState != resource.Absent || item.Generation != 2 || item.NextAttempt == nil {
+			t.Fatalf("bad delete intent: %+v", item)
+		}
+	}
+	if err = svc.ProcessResource(ctx, items[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = svc.AllocateResource(users[0], set.ID, nil); !errors.Is(err, resource.ErrSetDeleting) {
+		t.Fatal(err)
+	}
+	sets, err := st.ListResourceSetsByCourse(ctx, c.ID)
+	if err != nil || len(sets) != 2 || !sets[0].Deleting || sets[0].AllocationCount != 1 {
+		t.Fatal(sets, err)
+	}
+	if err = svc.ProcessResource(ctx, items[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = st.GetResourceSet(ctx, set.ID); !errors.Is(err, resource.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if _, err = st.GetResourceSet(ctx, other.ID); err != nil {
+		t.Fatal("unrelated set removed", err)
+	}
+
+	// Race an empty-set removal with acquisition. A successful acquisition
+	// must be queued for cleanup. If removal wins, no orphan may appear.
+	for range 5 {
+		target := makeSet()
+		result := make(chan error, 1)
+		go func() { result <- svc.RemoveResourceSet(admin, c.ID, target.ID, resource.Removal{}) }()
+		r, acquireErr := svc.AllocateResource(users[0], target.ID, nil)
+		if err = <-result; err != nil {
+			t.Fatal(err)
+		}
+		if acquireErr == nil {
+			if err = svc.ProcessResource(ctx, r.ID); err != nil {
+				t.Fatal(err)
+			}
+		} else if !errors.Is(acquireErr, course.ErrForbidden) && !errors.Is(acquireErr, resource.ErrNotFound) {
+			t.Fatal(acquireErr)
+		}
+		if _, err = st.GetResourceSet(ctx, target.ID); !errors.Is(err, resource.ErrNotFound) {
+			t.Fatal("orphaned set", err)
+		}
+	}
+	if err = svc.RemoveResourceSet(admin, c.ID, other.ID, resource.Removal{}); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.DeleteProvisioner(admin, target.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.CheckProvisioner(admin, target.ID); !errors.Is(err, resource.ErrNotFound) {
+		t.Fatal(err)
 	}
 }

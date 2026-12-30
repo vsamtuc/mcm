@@ -13,16 +13,16 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/vsamtuc/mcm/internal/driver"
 	appservice "github.com/vsamtuc/mcm/internal/service"
 	memorystore "github.com/vsamtuc/mcm/internal/store/memory"
 	pgstore "github.com/vsamtuc/mcm/internal/store/postgres"
 	"github.com/vsamtuc/mcm/pkg/application"
-	"github.com/vsamtuc/mcm/pkg/store"
 )
 
 const (
 	// expectedSchemaVersion is the schema version this executable expects the database to be at.
-	expectedSchemaVersion int64 = 4
+	expectedSchemaVersion int64 = 8
 
 	// schemaCheckTimeout is the maximum time to wait for the database schema verification.
 	schemaCheckTimeout = 5 * time.Second
@@ -32,19 +32,16 @@ type App struct {
 	log         *slog.Logger
 	schemaReady atomic.Bool
 	db          *sql.DB
-	persistence store.Store
 	service     application.Service
 	directory   application.RoleDirectory
 	devel       bool
+	stopWorkers context.CancelFunc
+	workersDone chan struct{}
+	workerErr   error
 }
 
 func New(logger *slog.Logger) *App {
-	st := memorystore.New()
-	a := &App{log: logger, persistence: st, service: appservice.New(st), devel: develModeEnabled()}
-	if a.devel {
-		a.schemaReady.Store(true)
-	}
-	return a
+	return &App{log: logger, devel: develModeEnabled()}
 }
 
 // SetRoleDirectory configures the optional Keycloak adapter before startup.
@@ -54,10 +51,20 @@ func (a *App) SetRoleDirectory(directory application.RoleDirectory) {
 
 func (a *App) Start(ctx context.Context) error {
 	a.log.Info("starting app", "devel_mode", a.devel)
+	a.schemaReady.Store(false)
+	registry, err := driver.New(driver.Demo{})
+	if err != nil {
+		return err
+	}
 	if a.devel {
+		st := memorystore.New()
+		if err := registry.Sync(ctx, st); err != nil {
+			return err
+		}
+		a.startWorkers(appservice.NewWithDrivers(st, a.directory, registry), registry.Provisioners)
+		a.schemaReady.Store(true)
 		return nil
 	}
-	a.schemaReady.Store(false)
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return errors.New("DATABASE_URL env var is not set")
@@ -70,30 +77,41 @@ func (a *App) Start(ctx context.Context) error {
 		_ = db.Close()
 		return err
 	}
-	a.db = db
 	st := pgstore.New(db)
-	a.persistence = st
-	a.service = appservice.NewWithDirectory(st, a.directory)
+	if err := registry.Sync(ctx, st); err != nil {
+		_ = db.Close()
+		return err
+	}
+	a.db = db
+	a.startWorkers(appservice.NewWithDrivers(st, a.directory, registry), registry.Provisioners)
 	a.schemaReady.Store(true)
-	// init dependencies, DB connections, etc.
 	return nil
 }
 
-func (a *App) Stop(ctx context.Context) error {
-	a.log.Info("stopping app", "timeout", "5s")
-	if a.devel {
-		return nil
-	}
-	if a.db != nil {
-		if err := a.db.Close(); err != nil {
-			a.log.Error("close database", "err", err)
+func (a *App) startWorkers(s *appservice.Service, pool *driver.Provisioners) {
+	a.service = s
+	ctx, cancel := context.WithCancel(context.Background())
+	a.stopWorkers = cancel
+	a.workersDone = make(chan struct{})
+	go func() {
+		defer close(a.workersDone)
+		s.RunWorkers(ctx)
+		a.workerErr = pool.Close()
+		if a.db != nil {
+			a.workerErr = errors.Join(a.workerErr, a.db.Close())
 		}
-		a.db = nil
-	}
-	// graceful shutdown
-	select {
-	case <-time.After(100 * time.Millisecond):
+	}()
+}
+
+func (a *App) Stop(ctx context.Context) error {
+	a.schemaReady.Store(false)
+	if a.stopWorkers == nil {
 		return nil
+	}
+	a.stopWorkers()
+	select {
+	case <-a.workersDone:
+		return a.workerErr
 	case <-ctx.Done():
 		return ctx.Err()
 	}
