@@ -45,43 +45,8 @@ func TestNamespaceLive(t *testing.T) {
 		vault = client
 		create = "provisioner create kubernetes test --spec " + file
 	}
-	st := memory.New()
-	registry, err := driver.New(driver.Demo{}, driver.Namespace{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer registry.Provisioners.Close()
-	if err = registry.Sync(t.Context(), st); err != nil {
-		t.Fatal(err)
-	}
-	svc := service.NewWithDrivers(st, nil, registry).WithSecrets(vault)
-	mux, err := api.NewMux(nil, svc, api.AuthConfig{DevMode: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(devel.New(devel.Config{}).Wrap(mux))
-	defer server.Close()
-	t.Setenv("MCM_URL", server.URL)
-	t.Setenv("MCM_TOKEN", "")
-	call := func(role, command string) string {
-		t.Helper()
-		t.Setenv("MCM_DEV_USER", "sub="+role+"&username="+role+"&roles="+role)
-		var out bytes.Buffer
-		if err := run(t.Context(), strings.Fields(command), &out, io.Discard); err != nil {
-			t.Fatal(command, err)
-		}
-		return out.String()
-	}
-	call("admin", create)
-	if strings.Contains(call("admin", "--json provisioner get 2"), "spec") {
-		t.Fatal("exposed cluster configuration")
-	}
-	call("admin", "provisioner health 2")
 	code := "test" + uuid.NewString()[:8]
-	call("professor", "course create --code "+code+
-		" --title Test --term Fall --deadline "+
-		time.Now().UTC().Add(time.Hour).Format(time.RFC3339))
-	call("student", "enroll 1")
+	st, svc, call := liveCluster(t, vault, create, code, "student")
 	call("professor", "resource create-set 1 2 --owner student --provisioner 2")
 	call("student", "resource acquire 1 1")
 	item, err := st.GetResource(t.Context(), 1)
@@ -110,4 +75,58 @@ func TestNamespaceLive(t *testing.T) {
 		time.Sleep(time.Second)
 	}
 	t.Fatal("namespace deletion not confirmed")
+}
+
+func liveCluster(
+	t *testing.T, vault service.SecretCipher, create, code, student string,
+) (*memory.Store, *service.Service, func(string, string) string) {
+	st := memory.New()
+	registry, err := driver.New(
+		driver.Demo{}, driver.Namespace{}, driver.KubernetesCredentials{},
+		driver.Role{}, driver.RoleBinding{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { registry.Provisioners.Close() })
+	if err = registry.Sync(t.Context(), st); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.NewWithDrivers(st, nil, registry).WithSecrets(vault)
+	mux, err := api.NewMux(nil, svc, api.AuthConfig{DevMode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(devel.New(devel.Config{}).Wrap(mux))
+	t.Cleanup(server.Close)
+	t.Setenv("MCM_URL", server.URL)
+	t.Setenv("MCM_TOKEN", "")
+	call := func(role, command string) string {
+		t.Helper()
+		username := role
+		if role == "student" {
+			username = student
+		}
+		t.Setenv("MCM_DEV_USER", "sub="+role+"&username="+username+"&roles="+role)
+		var out bytes.Buffer
+		if err := run(t.Context(), strings.Fields(command), &out, io.Discard); err != nil {
+			t.Fatal(command, err)
+		}
+		return out.String()
+	}
+	call("admin", create)
+	var detail resource.ProvisionerDetail
+	if json.Unmarshal([]byte(call("admin", "--json provisioner get 2")), &detail) != nil {
+		t.Fatal("invalid provisioner response")
+	}
+	if (detail.Type == driver.LocalKubernetesType) != (detail.Spec != nil) {
+		t.Fatal("only local Kubernetes settings should be visible")
+	}
+	call("admin", "provisioner health 2")
+
+	call("professor", "course create --code "+code+
+		" --title Test --term Fall --deadline "+
+		time.Now().UTC().Add(time.Hour).Format(time.RFC3339))
+	call("student", "enroll 1")
+	return st, svc, call
 }

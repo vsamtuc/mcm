@@ -107,7 +107,7 @@ withdraw unilaterally from a course while in a pending, finalized or
 instructor-managed team. A permitted withdrawal clears active membership.
 
 Finalization creates no resources. Members explicitly acquire resources
-from configured team sets. MCM manages Kubernetes namespaces and simulated grants.
+from configured team sets. MCM manages Kubernetes namespaces, student client certificates, Roles, RoleBindings and simulated grants.
 External permission updates remain separate. Managers must release all team resources before disbandment or
 course deletion. Disbandment retains history and frees the students and
 name for a new team with a new ID and its own allocations.
@@ -127,10 +127,26 @@ Set its spec to `{"unhealthy":true}` to simulate a failed health check.
 | GET, PUT, DELETE | `/api/provisioners/{id}` | Inspect, change name or spec, or remove |
 | POST | `/api/provisioners/{id}/health` | Check health on demand (503 on failure) |
 
+Admins can read back the public settings of `kubernetes-local` targets in
+the UI, API and CLI. External Kubernetes configuration remains write-only.
 An omitted spec on update preserves the existing configuration. Type is
 immutable. Changes affect all sets sharing the provisioner on their next
 operation. A busy target, duplicate name or attempt to remove a referenced
 target returns HTTP 409. Wait for set cleanup to finish before removal.
+
+### Student Kubernetes credentials
+
+After an administrator [enables signing](deploy/kustomize/README.md#student-certificate-signing),
+a course manager can create a **kubernetes-credentials v1** set with a required UTC
+expiry. A student can acquire one grant without joining a team. On the Teams page,
+**Reveal credentials** downloads a ready-to-use kubeconfig. The [CLI](cmd/mcmctl/README.md#student-kubernetes-credentials)
+can export the same file. Only that student and MCM administrators can retrieve it.
+
+The cluster authenticates Alice as `mcm:alice`. Grant permissions separately with
+Kubernetes RBAC. Certificates from different sets for Alice authenticate as the
+same user. **Release cannot revoke a downloaded certificate.** Remove applicable
+RoleBindings to withdraw access and avoid reassigning usernames while certificates
+remain valid.
 
 ### Kubernetes namespaces
 
@@ -157,6 +173,25 @@ alone grants no Kubernetes permissions to the owner.
 **Release deletes the namespace and its contents**, including workloads
 created outside MCM. This also applies to expiration and other automatic
 cleanup. Use a dedicated teaching cluster and appropriately scoped credentials.
+
+### Kubernetes access to personal and team namespaces
+
+Use the course **Resource sets** forms or [mcmctl](cmd/mcmctl/README.md#kubernetes-roles-and-rolebindings).
+Select the same [provisioner](deploy/kustomize/README.md#namespaced-rbac) for all four sets.
+
+| Set | Personal access | Team access | Required dependencies |
+| --- | --- | --- | --- |
+| Kubernetes credentials | Student | Student | None |
+| Kubernetes namespace | Student | Team | None |
+| Kubernetes Role | Student | Team | `namespace` |
+| Kubernetes RoleBinding | Student | StudentInTeam | `role`, `credentials` |
+
+Define one Role per set. Choose a lowercase DNS label unique in the namespace
+and supply Kubernetes resource rules. The binding derives its namespace,
+role and student identity from the two dependencies. No extra spec is needed.
+Each grant requires explicit acquisition. Removing a team member releases
+their membership binding while preserving personal access and shared objects.
+Other bindings for the same identity can still grant permissions.
 
 ### Resource sets and dependencies
 
@@ -209,7 +244,7 @@ personal grants. Both preserve shared team grants.
 | GET | `/api/resource-classes` | Discover supported classes and versions when signed in |
 | GET | `/api/courses/{id}/provisioners?class_id=1` | Discover compatible IDs, names and types as a course manager |
 | GET | `/api/courses/{id}/team-sets` | List all owner types and bindings. Managers also see removal previews |
-| POST | `/api/courses/{id}/grants/{grant}/secrets` | Reveal credentials for an active grant as owner or manager |
+| POST | `/api/courses/{id}/grants/{grant}/secrets` | Reveal active credentials. Personal Kubernetes keys require the student or an MCM admin |
 | GET | `/api/courses/{id}/grants` | List grants visible to the caller |
 | POST | `/api/courses/{id}/team-sets/{set}/acquire` | Send an empty body for self-service or `{"username":"alice"}` as a course manager |
 | DELETE | `/api/courses/{id}/grants/{grant}` | Release as owner, current team member for a shared grant, or manager |
@@ -275,7 +310,7 @@ historical schema fixture from commit `d5c9da7`.
 ## Database migrations
 
 Outside development mode, MCM requires `DATABASE_URL` and a clean schema at
-**version 10**. The application checks this on startup. Run migrations
+**version 11**. The application checks this on startup. Run migrations
 separately using the [Kubernetes job](deploy/kustomize/README.md) or an
 installed golang-migrate CLI against the intended database.
 
@@ -320,6 +355,9 @@ at ID 1 and no demo sets using Null.
 Migration 0008 adds membership ownership and named set and grant bindings.
 Existing grants have no dependencies. Before downgrading, remove dependent
 sets and release student and membership demo grants.
+
+Migration 0011 adds a Transit-encrypted certificate cache keyed by set and student.
+Downgrading drops the cache. Remove certificate sets before downgrading so the old API does not inherit unsupported grants.
 
 Migration 0010 adds encrypted grant output. Downgrading requires removal of encrypted grants and provisioners. See [OpenBao Transit](deploy/kustomize/README.md#openbao-transit) for setup.
 

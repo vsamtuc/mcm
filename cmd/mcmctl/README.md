@@ -340,7 +340,36 @@ After acquisition, look for `has_secrets` on an active grant. Run
 Keep this output out of logs and shared terminals. The UI offers **Reveal
 credentials**. The eligible owner, current members of an owning team,
 primary course instructors and MCM admins may reveal credentials.
+Personal Kubernetes keys are restricted to the student and MCM admins.
 An individual membership grant is private from other students.
+
+### Student Kubernetes credentials
+
+First [enable certificate signing](../../deploy/kustomize/README.md#student-certificate-signing).
+Use `mcmctl resource classes` and `mcmctl resource provisioners 3 3` to check IDs.
+For example, a course manager offers class 3 to students in course 3 using
+provisioner 2. Choose a future UTC deadline at least 11 minutes away.
+
+```sh
+mcmctl resource create-set 3 3 --owner student --provisioner 2 \
+  --expires-at 2027-06-30T18:00:00Z
+```
+
+As a student, substitute the returned set ID for 8 and grant ID for 12.
+Wait for the grant to become active before exporting its private kubeconfig.
+
+```sh
+mcmctl resource acquire 3 8
+mcmctl resource grants 3
+umask 077
+mcmctl resource kubeconfig 3 12 > alice.kubeconfig
+kubectl --kubeconfig=alice.kubeconfig auth whoami
+```
+
+Keep the file private. The JSON from `resource secrets` also contains PEM
+`private_key` and `certificate` fields. A new grant in the same set can reuse
+the pair until expiry. A downloaded key continues to work after release
+until the certificate expires. Roles and bindings are managed separately.
 
 ### Kubernetes namespaces
 
@@ -403,3 +432,44 @@ mcmctl resource grants 3
 The grant creates a namespace. Student Kubernetes authentication and role
 bindings are separate. Releasing or expiring the grant permanently deletes
 the namespace and its contents.
+
+### Kubernetes Roles and RoleBindings
+
+Use the same [RBAC-enabled provisioner](../../deploy/kustomize/README.md#namespaced-rbac)
+for all four sets. Confirm the class IDs with `mcmctl resource classes`.
+This example uses course 3, provisioner 2 and a student credentials set
+with ID 8. Replace each example set ID with the ID returned by MCM.
+
+```sh
+cat >reader.json <<'JSON'
+{
+  "name": "pod-reader",
+  "rules": [
+    {"apiGroups": [""], "resources": ["pods"], "verbs": ["get", "list", "watch"]}
+  ]
+}
+JSON
+
+# Personal namespace (set 9), Role (10), and binding (11).
+mcmctl resource create-set 3 2 --provisioner 2 --owner student
+mcmctl resource create-set 3 4 --provisioner 2 --owner student \
+  --depends namespace=9 --spec reader.json
+mcmctl resource create-set 3 5 --provisioner 2 --owner student \
+  --depends role=10 --depends credentials=8
+
+# Team namespace (12), shared Role (13), and per-member binding (14).
+mcmctl resource create-set 3 2 --provisioner 2 --owner team
+mcmctl resource create-set 3 4 --provisioner 2 --owner team \
+  --depends namespace=12 --spec reader.json
+mcmctl resource create-set 3 5 --provisioner 2 --owner student-in-team \
+  --depends role=13 --depends credentials=8
+```
+
+Students explicitly acquire credentials and the namespace. Once the namespace
+is active, acquire the Role. Once the Role and credentials are active,
+acquire the binding. One team member acquires the shared namespace and Role.
+Each member acquires their own binding.
+
+Use `mcmctl resource grants 3` to find the namespace and credential grant ID.
+After exporting the kubeconfig, verify access with
+`kubectl --kubeconfig=alice.kubeconfig -n cs101-s-alice auth can-i list pods`.

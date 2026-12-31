@@ -3,10 +3,8 @@ package driver
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/vsamtuc/mcm/pkg/naming"
@@ -30,23 +28,6 @@ type namespaceSpec struct {
 	Claim string `json:"claim" jsonschema:"format=uuid"`
 }
 
-type namespaceStatus struct {
-	Phase      string `json:"phase" jsonschema:"enum=Applied,enum=DeletionPending,enum=Deleted"`
-	UID        string `json:"uid,omitempty"`
-	PublicName string `json:"public_name,omitempty"`
-}
-type kubeNamespace struct {
-	APIVersion string `json:"apiVersion"`
-	Kind       string `json:"kind"`
-	Metadata   struct {
-		Name              string            `json:"name"`
-		Labels            map[string]string `json:"labels"`
-		UID               string            `json:"uid,omitempty"`
-		ResourceVersion   string            `json:"resourceVersion,omitempty"`
-		DeletionTimestamp string            `json:"deletionTimestamp,omitempty"`
-	} `json:"metadata"`
-}
-
 func (Namespace) Class() resource.ResourceClass {
 	return resource.ResourceClass{
 		Name:    "kubernetes-namespace",
@@ -66,7 +47,7 @@ func (Namespace) Schemas() Schemas {
 	return Schemas{
 		SetSpec:        schemaFor[namespaceSet](),
 		ResourceSpec:   schemaFor[namespaceSpec](),
-		ResourceStatus: schemaFor[namespaceStatus](),
+		ResourceStatus: schemaFor[objectStatus](),
 	}
 }
 
@@ -104,7 +85,6 @@ func (Namespace) Delete(ctx context.Context, in OperationInput) (Result, error) 
 func namespaceStep(ctx context.Context, in OperationInput, remove bool) (Result, error) {
 	c, ok := in.Provisioner.(*cluster)
 	var spec namespaceSpec
-	var prior namespaceStatus
 	if !ok ||
 		json.Unmarshal(in.Resource.Spec, &spec) != nil ||
 		!naming.ValidLabel(spec.Name) ||
@@ -112,78 +92,7 @@ func namespaceStep(ctx context.Context, in OperationInput, remove bool) (Result,
 		spec.Claim == "" {
 		return Result{}, resource.ErrConfiguration
 	}
-	if len(in.Resource.Status) > 0 && json.Unmarshal(in.Resource.Status, &prior) != nil {
-		return Result{}, resource.ErrConfiguration
-	}
-	result := func(phase, uid string) (Result, error) {
-		status, err := json.Marshal(namespaceStatus{Phase: phase, UID: uid, PublicName: spec.Name})
-		r := Result{Status: status, Completed: phase != "DeletionPending"}
-		if !r.Completed {
-			r.RequeueAfter = 2 * time.Second
-		}
-		return r, err
-	}
-	path := namespacesPath + "/" + spec.Name
-	var object kubeNamespace
-	code, err := c.request(ctx, http.MethodGet, path, nil, &object)
-	if err != nil {
-		return Result{}, err
-	}
-	if code == http.StatusNotFound {
-		if remove {
-			return result("Deleted", prior.UID)
-		}
-		// A lost create response is recovered by the next GET. Never patch
-		// an object already occupying the name.
-		manifest := kubeNamespace{APIVersion: "v1", Kind: "Namespace"}
-		manifest.Metadata.Name = spec.Name
-		manifest.Metadata.Labels = map[string]string{
-			ownerLabel:                     spec.Claim,
-			"app.kubernetes.io/managed-by": "mcm",
-		}
-		code, err = c.request(ctx, http.MethodPost, namespacesPath, manifest, &object)
-		if err != nil || code != http.StatusCreated {
-			return Result{}, resource.ErrProvision
-		}
-	} else if code != http.StatusOK {
-		return Result{}, resource.ErrUnavailable
-	}
-	meta := object.Metadata
-	if meta.Name != spec.Name ||
-		meta.UID == "" ||
-		meta.Labels[ownerLabel] != spec.Claim ||
-		(prior.UID != "" && prior.UID != meta.UID) {
-		return Result{}, resource.ErrConflict
-	}
-	if !remove {
-		if meta.DeletionTimestamp != "" {
-			return Result{}, resource.ErrProvision
-		}
-		return result("Applied", meta.UID)
-	}
-	if meta.DeletionTimestamp == "" {
-		if meta.ResourceVersion == "" {
-			return Result{}, resource.ErrRelease
-		}
-		// Protect against object replacement or ownership changes between GET and DELETE.
-		opts := map[string]any{
-			"apiVersion": "v1",
-			"kind":       "DeleteOptions",
-			"preconditions": map[string]string{
-				"uid":             meta.UID,
-				"resourceVersion": meta.ResourceVersion,
-			},
-		}
-		code, err = c.request(ctx, http.MethodDelete, path, opts, nil)
-		if err != nil {
-			return Result{}, err
-		}
-		if code == http.StatusNotFound {
-			return result("Deleted", meta.UID)
-		}
-		if code != http.StatusOK && code != http.StatusAccepted {
-			return Result{}, resource.ErrRelease
-		}
-	}
-	return result("DeletionPending", meta.UID)
+	manifest := kubeObject{APIVersion: "v1", Kind: "Namespace"}
+	manifest.Metadata.Name = spec.Name
+	return c.objectStep(ctx, in, namespacesPath, manifest, spec.Claim, remove)
 }

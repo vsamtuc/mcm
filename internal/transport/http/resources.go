@@ -370,6 +370,13 @@ func (h *coursePageHandler) revealSecrets(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, "/api/") {
+		var credentials struct{ Kubeconfig json.RawMessage }
+		if json.Unmarshal(secrets, &credentials) == nil && len(credentials.Kubeconfig) > 0 {
+			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="mcm-grant-%d.kubeconfig"`, id))
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Write(credentials.Kubeconfig)
+			return
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintf(w, "Private credentials for grant #%d. Close this page when finished.\n\n%s\n", id, secrets)
 		return

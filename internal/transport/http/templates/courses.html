@@ -123,27 +123,58 @@
       <p class="w-full">{{$class.Description}}</p>
       <input type="hidden" name="class_id" value="{{$class.ID}}">
       <input type="hidden" name="owner_type" value="{{$owner}}">
-      <label>Provisioner<select class="select select-bordered block" name="provisioner_id" required>
+      <label>Provisioner<select class="select select-bordered block" name="provisioner_id" required data-grant-target>
         {{range index $.Targets $class.ID}}<option value="{{.ID}}">{{.Name}} · {{.Type}} (#{{.ID}})</option>{{else}}<option value="">No compatible provisioner</option>{{end}}
       </select></label>
-      {{range $name,$input := $class.Dependencies}}{{if $owner.CanUse $input.Owner}}
-      <label>{{$name}} · {{$input.Class}} {{$input.Version}}
+      {{range $name,$input := $class.Dependencies}}{{$requiredOwner := $input.OwnerFor $owner}}{{if $owner.CanUse $requiredOwner}}
+      <label>{{$name}} · {{$input.Class}} {{$input.Version}} · {{$requiredOwner}}{{if $input.SameProvisioner}} · same provisioner{{end}}
         <select class="select select-bordered block" name="dependency.{{$name}}" {{if $input.Required}}required{{end}}>
           <option value="">{{if $input.Required}}Choose a prerequisite{{else}}None (optional){{end}}</option>
-          {{range $.TeamSets}}{{if and (not .Deleting) (not .Expired) (eq .Name $input.Class) (eq .Version $input.Version) (eq .OwnerType $input.Owner) (eq .Limit 1)}}
-          <option value="{{.ID}}">Set #{{.ID}} · {{index $.TargetNames .ProvisionerID}}</option>
+          {{range $.TeamSets}}{{if and (not .Deleting) (not .Expired) (eq .Name $input.Class) (eq .Version $input.Version) (eq .OwnerType $requiredOwner) (eq .Limit 1)}}
+          <option value="{{.ID}}" {{if $input.SameProvisioner}}data-target="{{.ProvisionerID}}"{{end}}>Set #{{.ID}} · {{index $.TargetNames .ProvisionerID}}</option>
           {{end}}{{end}}
         </select>
       </label>
       {{end}}{{end}}
+      {{if eq $class.Name "kubernetes-credentials"}}
+      <label>Certificate expiry (UTC, required)<input class="input input-bordered block" type="datetime-local" name="expires_at" required></label>
+      <input type="hidden" name="limit" value="1">
+      <p class="w-full">One per student. Allow at least 11 minutes for issuance. Only the student and MCM admins can download the key.</p>
+      {{else}}
       <label>Expires at (UTC, optional)<input class="input input-bordered block" type="datetime-local" name="expires_at"></label>
       <p class="w-full">Grants are released at the earliest deadline for this set or its prerequisites. Leave blank for no additional deadline.</p>
+      {{if or (eq $class.Name "kubernetes-role") (eq $class.Name "kubernetes-rolebinding")}}
+      <input type="hidden" name="limit" value="1">
+      {{if eq $class.Name "kubernetes-role"}}
+      <label class="w-full">Role name and rules (JSON)
+        <textarea class="textarea textarea-bordered block font-mono w-full" rows="5" name="spec" required>{
+  "name": "pod-reader",
+  "rules": [
+    {"apiGroups":[""], "resources":["pods"], "verbs":["get","list","watch"]}
+  ]
+}</textarea></label>
+      {{end}}
+      {{else}}
       <label>Limit per owner<input class="input input-bordered block w-28" type="number" name="limit" value="1" min="1" required></label>
       <label>Set spec (JSON, optional)<textarea class="textarea textarea-bordered block" name="spec" placeholder='{"prefix":"lab"}'></textarea></label>
+      {{end}}{{end}}
       <button class="btn">Create resource set</button>
     </form>
     </details>
     {{end}}{{end}}
+    <script>
+      for (const target of document.querySelectorAll('select[data-grant-target]')) {
+        const filterDependencies = () => {
+          for (const option of target.form.querySelectorAll('option[data-target]')) {
+            const mismatch = option.dataset.target !== target.value
+            option.disabled = option.hidden = mismatch
+            if (mismatch && option.selected) option.parentElement.value = ''
+          }
+        }
+        target.addEventListener('change', filterDependencies)
+        filterDependencies()
+      }
+    </script>
   </div>
 </section>
 {{end}}

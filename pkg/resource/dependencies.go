@@ -17,10 +17,13 @@ var (
 // DependencyType is a named input declared by a driver. A bound optional
 // input is mandatory for every allocation in that set.
 type DependencyType struct {
-	Class    string            `json:"class"`
-	Version  string            `json:"version"`
-	Owner    ResourceOwnerType `json:"owner_type"`
-	Required bool              `json:"required"`
+	Class   string            `json:"class"`
+	Version string            `json:"version"`
+	Owner   ResourceOwnerType `json:"owner_type,omitempty"`
+	// Owners maps each dependent owner type to its prerequisite owner when it varies.
+	Owners          map[ResourceOwnerType]ResourceOwnerType `json:"owner_by_type,omitempty"`
+	SameProvisioner bool                                    `json:"same_provisioner,omitempty"`
+	Required        bool                                    `json:"required"`
 }
 
 // Bindings maps input names to set IDs on sets, or concrete grant IDs on grants.
@@ -49,8 +52,17 @@ func (owner ResourceOwnerType) Scope(student, team int64) (int64, int64) {
 	return 0, 0
 }
 
-func (d DependencyType) Matches(class ResourceClass, owner ResourceOwnerType) bool {
-	return d.Class == class.Name && d.Version == class.Version && d.Owner == owner
+func (d DependencyType) OwnerFor(owner ResourceOwnerType) ResourceOwnerType {
+	if d.Owners != nil {
+		return d.Owners[owner]
+	}
+	return d.Owner
+}
+
+func (d DependencyType) Matches(class ResourceClass, set, target ResourceSet) bool {
+	return d.Class == class.Name && d.Version == class.Version &&
+		d.OwnerFor(set.OwnerType) == target.OwnerType &&
+		(!d.SameProvisioner || set.ProvisionerID == target.ProvisionerID)
 }
 
 // Resolve binds only active grants from the already authorized owner's

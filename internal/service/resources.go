@@ -284,7 +284,7 @@ func (s *Service) CreateResourceSet(ctx context.Context, courseID int64, rcID, p
 			return resource.ResourceSet{}, resource.ErrAmbiguous
 		}
 		other, err := s.driverFor(ctx, target)
-		if err != nil || !d.Class().Dependencies[name].Matches(other.Class(), target.OwnerType) {
+		if err != nil || !d.Class().Dependencies[name].Matches(other.Class(), rs, target) {
 			return resource.ResourceSet{}, resource.ErrDependency
 		}
 	}

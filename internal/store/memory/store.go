@@ -196,6 +196,7 @@ func (s *Store) DeleteCourse(ctx context.Context, id int64) error {
 	for setID, set := range s.resources.sets {
 		if set.CourseID == id {
 			delete(s.resources.sets, setID)
+			delete(s.resources.certificates, setID)
 		}
 	}
 	s.resources.mu.Unlock()

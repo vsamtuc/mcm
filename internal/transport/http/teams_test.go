@@ -16,7 +16,9 @@ import (
 
 func TestTeamWorkflow(t *testing.T) {
 	st := memory.New()
-	registry, err := driver.New(driver.Demo{})
+	registry, err := driver.New(
+		driver.Demo{}, driver.Namespace{}, driver.KubernetesCredentials{}, driver.Role{}, driver.RoleBinding{},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +96,11 @@ func TestTeamWorkflow(t *testing.T) {
 	if body := request("prof", "GET", choices, "", 200, "Null", "lab"); strings.Contains(body, "spec") {
 		t.Fatal("leaked configuration")
 	}
-	request("prof", "GET", "/courses/1", "", 200, "Manage teams", `name="provisioner_id"`, "lab")
+	request("prof", "GET", "/courses/1", "", 200,
+		"Manage teams", `name="provisioner_id"`, "lab", "Role name and rules",
+		"role · kubernetes-role v1 · Team", "role · kubernetes-role v1 · Student",
+		"credentials · kubernetes-credentials v1 · Student",
+	)
 	request("prof", "POST", "/api/courses/1/team-sets", `{"class_id":1,"provisioner_id":99}`, 404)
 	request("other", "GET", api, "", 403)
 	request("alice", "GET", api, "", 403)

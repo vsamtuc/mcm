@@ -10,6 +10,7 @@ import (
 )
 
 type ResourceStore struct {
+	certificates      map[int64]map[int64]cachedCertificate
 	mu                sync.RWMutex
 	nextProvisionerID int64
 	provisioners      map[int64]resource.ProvisionerRecord
@@ -23,6 +24,7 @@ type ResourceStore struct {
 
 func NewResourceStore() *ResourceStore {
 	return &ResourceStore{
+		certificates:      make(map[int64]map[int64]cachedCertificate),
 		nextProvisionerID: 2, provisioners: map[int64]resource.ProvisionerRecord{
 			0: {ID: 0, Name: "Null", Type: resource.NullType, Spec: []byte("{}")},
 			1: {ID: 1, Name: "demo", Type: "demo", Spec: []byte("{}")},
@@ -274,6 +276,7 @@ func (s *ResourceStore) pruneSets(cid int64) {
 		for id, row := range s.sets {
 			if row.CourseID == cid && row.Deleting && !referenced[id] && s.count(id) == 0 {
 				delete(s.sets, id)
+				delete(s.certificates, id)
 				removed = true
 			}
 		}

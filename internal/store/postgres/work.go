@@ -75,12 +75,47 @@ func (s *Store) WithProvisioner(ctx context.Context, id int64, fn func() error) 
 	return fn()
 }
 
-// A dependent expires no later than its prerequisites. Mark the whole
-// expired subgraph atomically and let DueResources order the deletes.
+// A signer can shorten the lifetime of a single certificate. Follow
+// concrete grant edges, leaving other students and shared roles intact.
+// Include pending removals so a grant committed during an expiry scan is
+// picked up by the next pass. DueResources enforces reverse deletion order.
 func (s *Store) ExpireGrants(ctx context.Context, now time.Time) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE resources r SET desired_state='absent',
- phase='deleting',generation=r.generation+1,next_attempt=$1,last_updated=$1
- FROM resource_sets s WHERE s.id=r.resource_set_id AND s.expires_at <= $1
- AND r.desired_state='present'`, now)
+	_, err := s.db.ExecContext(ctx, `
+ WITH RECURSIVE purge AS (
+   DELETE FROM kubernetes_certificate_cache WHERE expires_at <= $1
+   RETURNING resource_set_id, student_id
+ ), affected(id) AS (
+   SELECT r.id FROM resources r JOIN resource_sets s ON s.id=r.resource_set_id
+   WHERE r.desired_state='absent' OR s.expires_at <= $1
+      OR (r.phase='active' AND EXISTS (
+        SELECT FROM purge WHERE resource_set_id=r.resource_set_id AND student_id=r.owner_id))
+   UNION
+   SELECT d.grant_id FROM grant_dependencies d JOIN affected a ON d.prerequisite_id=a.id
+ )
+ UPDATE resources SET desired_state='absent', phase='deleting',
+ generation=generation+1, next_attempt=$1, last_updated=$1
+ WHERE desired_state='present' AND id IN (SELECT id FROM affected)`, now)
+	return err
+}
+
+func (s *Store) CachedCertificate(ctx context.Context, setID, studentID int64) (string, error) {
+	var ciphertext string
+	err := s.db.QueryRowContext(ctx, `
+ SELECT ciphertext FROM kubernetes_certificate_cache
+ WHERE resource_set_id=$1 AND student_id=$2 AND expires_at>now()`, setID, studentID).Scan(&ciphertext)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return ciphertext, err
+}
+
+func (s *Store) CacheCertificate(
+	ctx context.Context, setID, studentID int64, expiration time.Time, ciphertext string,
+) error {
+	_, err := s.db.ExecContext(ctx, `
+ INSERT INTO kubernetes_certificate_cache (resource_set_id,student_id,expires_at,ciphertext)
+ VALUES ($1,$2,$3,$4)
+ ON CONFLICT (resource_set_id,student_id) DO UPDATE
+ SET expires_at=excluded.expires_at, ciphertext=excluded.ciphertext`, setID, studentID, expiration, ciphertext)
 	return err
 }

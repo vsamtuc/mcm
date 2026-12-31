@@ -52,6 +52,7 @@ const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
   resource classes
   resource sets COURSE
   resource grants COURSE
+  resource kubeconfig COURSE GRANT  (prints private Kubernetes configuration)
   resource secrets COURSE GRANT  (prints private credentials)
   resource acquire COURSE SET [--for USERNAME]
   resource release-all COURSE [--yes]  (preview without --yes)

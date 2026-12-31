@@ -21,7 +21,15 @@ type LocalKubernetesFactory struct {
 }
 
 func (LocalKubernetesFactory) Type() string            { return LocalKubernetesType }
-func (LocalKubernetesFactory) Schema() json.RawMessage { return schemaFor[struct{}]() }
+func (LocalKubernetesFactory) Schema() json.RawMessage { return schemaFor[CertificateOptions]() }
+
+func (LocalKubernetesFactory) ValidateConfig(_, raw json.RawMessage) error {
+	var options CertificateOptions
+	if json.Unmarshal(raw, &options) != nil {
+		return resource.ErrProvisionerInput
+	}
+	return options.validate()
+}
 
 func (f LocalKubernetesFactory) identity() (server, tokenFile string, roots *x509.CertPool, err error) {
 	host, port := os.Getenv("KUBERNETES_SERVICE_HOST"), os.Getenv("KUBERNETES_SERVICE_PORT")
@@ -57,6 +65,13 @@ func (f LocalKubernetesFactory) New(p resource.ProvisionerRecord) (Provisioner, 
 	}
 	c := newCluster(p, server, roots)
 	c.tokenFile = file
+	if json.Unmarshal(p.Spec, &c.options) != nil {
+		return nil, resource.ErrProvisionerInput
+	}
+	c.caPEM, err = os.ReadFile(filepath.Join(filepath.Dir(file), "ca.crt"))
+	if err != nil {
+		return nil, resource.ErrUnhealthy
+	}
 	return c, nil
 }
 

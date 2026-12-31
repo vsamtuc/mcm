@@ -7,6 +7,7 @@
   <div class="bg-base-100 rounded-box shadow-sm p-5 space-y-3">
     <h2 class="text-xl font-semibold">New provisioner</h2>
     {{range .Types}}{{if eq .Type "kubernetes-local"}}<p class="text-sm">Choose <strong>kubernetes-local</strong> with <code>{}</code> to use this cluster and the MCM API service account.</p>{{end}}{{end}}
+    <p class="text-sm">To issue student certificates, explicitly enable <code>"approveClientCSRs":true</code> and grant CSR permissions on the cluster. Set <code>clientServer</code> to the HTTPS API address students can reach.</p>
     <p class="text-sm">For an external Kubernetes cluster, supply an HTTPS server, bearer token and optional PEM certificateAuthority. The configuration is write-only. Changing the server requires a new provisioner.</p>
     <form method="post" action="/provisioners" class="flex flex-wrap gap-3 items-end">
       <label>Name<input name="name" required maxlength="128" class="input input-bordered block"></label>

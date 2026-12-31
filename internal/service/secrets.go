@@ -33,7 +33,7 @@ func grantPurpose(r resource.Resource) string {
 }
 
 func (s *Service) protectProvisioner(ctx context.Context, p resource.ProvisionerRecord) (resource.ProvisionerRecord, error) {
-	// The local target accepts only {}. Its rotating token never leaves the pod.
+	// The local target has only public certificate settings. Its rotating token never leaves the pod.
 	if p.Type == driver.LocalKubernetesType {
 		return p, nil
 	}
@@ -89,6 +89,18 @@ func (s *Service) accessibleSecrets(ctx context.Context, cid, id int64) (resourc
 	}
 	if set.CourseID != cid || !set.OwnerType.Supported() {
 		return resource.Resource{}, course.ErrForbidden
+	}
+	class, err := s.store.GetResourceClass(ctx, set.ResourceClassID)
+	if err != nil {
+		return resource.Resource{}, err
+	}
+	if class.Name == driver.CredentialsClass {
+		if err = s.requireStudentOrAdmin(ctx, r.OwnerID); err != nil {
+			return resource.Resource{}, err
+		}
+		if !driver.CertificateExpiry(r.Status).After(time.Now()) {
+			return resource.Resource{}, resource.ErrNotFound
+		}
 	}
 	if !canReveal(set, r) {
 		return resource.Resource{}, resource.ErrNotFound

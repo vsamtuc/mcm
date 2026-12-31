@@ -35,6 +35,8 @@ type Store interface {
 // WorkStore persists desired state before any external operation.
 // WithProvisioner serializes workers across processes without an open transaction.
 type WorkStore interface {
+	CachedCertificate(ctx context.Context, setID, studentID int64) (string, error)
+	CacheCertificate(ctx context.Context, setID, studentID int64, expiration time.Time, ciphertext string) error
 	ListProvisioners(context.Context) ([]ProvisionerInfo, error)
 	CreateProvisioner(context.Context, ProvisionerRecord) (ProvisionerRecord, error)
 	UpdateProvisioner(context.Context, ProvisionerRecord) error

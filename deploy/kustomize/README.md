@@ -178,7 +178,7 @@ The installer targets the bundled PostgreSQL deployment in namespace
 OpenSSL, flock, GNU coreutils and Python 3 with cryptography. The operator
 needs access to deploy resources, execute commands in the database and
 OpenBao pods and read the cluster's public service account signing keys.
-Use the normal migration workflow for schema 10 and deploy the API
+Use the normal migration workflow for schema 11 and deploy the API
 overlay with its dedicated service account.
 
 ```sh
@@ -314,3 +314,68 @@ Then remove the binding and role if no longer needed.
 ```sh
 kubectl --context=mcm delete -k deploy/kustomize/local-namespace-access
 ```
+
+### Student certificate signing
+
+Apply migration 0011 and configure OpenBao Transit. The target cluster must
+support the [Kubernetes client signer](https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/)
+and trust its client CA. MCM never needs the CA private key.
+
+For a dedicated local Minikube cluster, the operator can opt in separately
+from namespace permissions.
+
+```sh
+kubectl --context=mcm apply -k deploy/kustomize/local-certificate-access
+```
+
+This grants the API service account cluster-wide CSR creation, inspection,
+deletion and approval updates, plus approval for the client signer. **These
+permissions can confer cluster administrator access.** Kubernetes RBAC
+cannot limit approval to requests created by MCM. The driver checks its own
+requests in code. Neither standard overlay grants these permissions.
+External targets need equivalent permissions for their bearer identity.
+
+An MCM admin must also enable signing per provisioner. For example, create a
+local target with a student-reachable HTTPS API origin covered by the server
+certificate. Use the actual cluster address.
+
+```sh
+echo '{"approveClientCSRs":true,"clientServer":"https://192.168.49.2:8443"}' |
+  mcmctl provisioner create kubernetes-local teaching-certs --spec -
+```
+
+For external targets, include the same options alongside the full server,
+token and optional certificateAuthority fields. The optional clientServer
+only changes the exported kubeconfig. It defaults to MCM's API server
+address, which may be internal to the cluster. Use HTTPS for the MCM UI and API.
+
+The driver requests the remaining set lifetime less one minute for signing
+latency. Kubernetes requires at least ten minutes. The actual certificate
+may expire earlier under cluster policy. The grant is released on actual
+expiry. Reserve the `mcm:` username prefix across trusted issuers.
+
+Release certificate grants before removing CSR permissions so cleanup can
+finish. To remove the local opt-in, run
+`kubectl --context=mcm delete -k deploy/kustomize/local-certificate-access`.
+
+### Namespaced RBAC
+
+On a dedicated teaching cluster, the operator can grant the MCM API
+permission to manage Roles and RoleBindings across namespaces.
+
+```sh
+kubectl --context=mcm apply -k deploy/kustomize/local-rbac-access
+```
+
+This opt-in supplements namespace and certificate permissions. It grants
+get, create and delete on Roles and RoleBindings, plus `escalate` and
+`bind` on Roles. These [Kubernetes permissions](https://kubernetes.io/docs/reference/access-authn-authz/rbac/#privilege-escalation-prevention-and-bootstrapping)
+allow arbitrary namespaced rules, including permissions the API would
+otherwise lack. Kubernetes cannot restrict these grants to MCM-owned
+namespaces using this ClusterRole. Trust course managers to define rules
+and use a dedicated cluster. Neither standard overlay includes this opt-in.
+
+External targets need equivalent object operations. Without `escalate`
+or `bind`, Kubernetes checks whether the acting identity already has
+the requested permissions. Release bindings and Roles before withdrawing
+access with `kubectl --context=mcm delete -k deploy/kustomize/local-rbac-access`.

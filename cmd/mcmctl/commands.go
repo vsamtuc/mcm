@@ -49,10 +49,17 @@ func (c *cli) command(a []string) error {
 		if a[1] == "grants" && len(a) == 3 {
 			return c.request("GET", grants, nil, &[]resource.Grant{})
 		}
-		if a[1] == "secrets" && len(a) == 4 && number(a[3]) {
+		if (a[1] == "secrets" || a[1] == "kubeconfig") && len(a) == 4 && number(a[3]) {
 			var secret json.RawMessage
 			if err := c.do("POST", grants+"/"+a[3]+"/secrets", nil, &secret); err != nil {
 				return err
+			}
+			if a[1] == "kubeconfig" {
+				var credentials struct{ Kubeconfig json.RawMessage }
+				if json.Unmarshal(secret, &credentials) != nil || len(credentials.Kubeconfig) == 0 {
+					return errors.New("grant has no kubeconfig")
+				}
+				secret = credentials.Kubeconfig
 			}
 			return json.NewEncoder(c.out).Encode(secret)
 		}
@@ -414,7 +421,19 @@ func (c *cli) print(value any) error {
 			fmt.Fprintf(w, "  Owners %v\n", item.OwnerTypes)
 			for _, name := range slices.Sorted(maps.Keys(item.Dependencies)) {
 				d := item.Dependencies[name]
-				fmt.Fprintf(w, "  %s · %s %s · %s · required %t\n", clean(name), clean(d.Class), clean(d.Version), d.Owner, d.Required)
+				scope := string(d.Owner)
+				if d.Owners != nil {
+					var pairs []string
+					for _, owner := range item.OwnerTypes {
+						pairs = append(pairs, string(owner)+" → "+string(d.OwnerFor(owner)))
+					}
+					scope = strings.Join(pairs, ", ")
+				}
+				if d.SameProvisioner {
+					scope += " · same provisioner"
+				}
+				fmt.Fprintf(w, "  %s · %s %s · %s · required %t\n",
+					clean(name), clean(d.Class), clean(d.Version), clean(scope), d.Required)
 			}
 		}
 	case *[]resource.TeamSet:

@@ -217,7 +217,8 @@ value on the next step so retries cannot lose a one-time password.
 
 Only a dedicated POST reveals a grant's secrets. The caller must be the
 enrolled owner, a current member for a shared team grant, a primary course
-instructor or an MCM admin. Membership grants belong to one student.
+instructor or an MCM admin. Personal Kubernetes credentials exclude instructors
+unless they also hold the MCM admin role. Membership grants belong to one student.
 MCM rechecks access after decryption, records the actor and grant ID, and
 disables response caching. Only active, unexpired grants with no pending
 release qualify. Deactivation alone preserves access. A former team member
@@ -254,7 +255,10 @@ input specifies the prerequisite class, exact version, owner type and
 whether a set must bind it. A set binds each name to one existing set in
 the same course. For example, `{"account":14,"namespace":22}` directs a
 membership grant to use a student's account and their team's namespace.
-The sets can have different provisioners.
+By default sets may have different provisioners. An input can require
+the same provisioner ID through `same_provisioner`. An input with variable
+ownership uses `owner_by_type` to map each dependent owner type to its
+prerequisite owner type. Fixed inputs retain `owner_type`.
 
 | Grant owner | Identity within course | Allowed prerequisite owners |
 | --- | --- | --- |
@@ -468,8 +472,8 @@ responsible for preserving cluster identity at that address.
 The [local factory](internal/driver/kubernetes_local.go) creates the same
 runtime client using Kubernetes service discovery, a mounted CA and a short-lived
 projected token. The API reads the token again on each request. The OpenBao
-identity has a different audience and mount. The local spec is always `{}`.
-No cluster credentials pass through the database or Transit. Outside Kubernetes
+identity has a different audience and mount. The local spec defaults to `{}` and accepts public certificate settings.
+The local service account token stays in the pod. Outside Kubernetes
 the type and course choices disappear. Existing records remain manageable and
 fail health checks. Local targets always refer to the current hosting cluster.
 Complete cleanup before moving a deployment to another cluster.
@@ -502,6 +506,53 @@ The worker polls until GET returns 404. Ownership mismatches fail closed
 and require operator investigation. Finalizers are never forcibly removed.
 Releasing a namespace deletes its contents. Access bindings for students
 and teams remain separate from namespace creation.
+
+### Student certificate leases
+
+The [credential driver](internal/driver/credentials.go) implements
+`kubernetes-credentials v1` for one student per grant, independent of teams.
+The set requires `expires_at` and a limit of one per owner. The request names
+the user `mcm:<username>` with no organization groups. The username is stable
+across grants, sets and courses. A claim UUID identifies the CSR only.
+
+MCM first persists a Transit-encrypted P-256 private key and signed request.
+On retry it uses the same CSR bytes and claim. With the provisioner's explicit
+opt-in, the [CSR client](internal/driver/csr.go) checks the request bytes,
+ownership, signer, usages and lifetime before approving the observed version.
+The cluster signs the certificate. MCM verifies the key pair, identity,
+client usage and validity before releasing any private output. A set deadline
+is an upper bound. The signer may choose a shorter lifetime.
+
+The grant and certificate cache use separate Transit purposes. The cache key
+is (resource set ID, student ID). Only complete, unexpired credentials are
+reused. Releasing a grant deletes its CSR when present and removes disclosure
+through MCM. Reacquisition can reuse the cache. Expiration purges cache entries
+and schedules release. Deleting a set cascades to its cache rows.
+
+Kubernetes does not revoke a certificate when its CSR disappears. Credentials
+authenticate the same student anywhere that trusts the signing CA. Authorization
+is independent. Only the student and MCM admins may retrieve the private key,
+even when a course instructor acquires the grant on the student's behalf.
+
+### Kubernetes Roles and RoleBindings
+
+The [RBAC drivers](internal/driver/rbac.go) create namespaced RBAC v1
+objects. A Role grant depends on a namespace owned by the same student
+or team. Its spec contains the namespace, instructor-supplied name,
+policy rules and claim. The supported rule fields are `apiGroups`,
+`resources`, `verbs` and optional `resourceNames`.
+
+A personal RoleBinding uses the student's Role. A membership RoleBinding
+uses the team's Role. Both bind a single User taken from the student's
+credentials spec. All edges require identical provisioner IDs. The driver
+checks the parent UID and ownership label and verifies the live Role rules
+before binding. The worker needs no private student key to create a binding.
+
+A certificate may expire earlier than its resource set. The expiry scan
+follows concrete grant dependencies and schedules affected bindings for
+release before the credential grant. Roles and namespaces survive unless
+they independently expire or are released. Kubernetes permissions are
+additive across bindings for the same username.
 
 ## Persistence and deployment
 

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/vsamtuc/mcm/pkg/resource"
 )
@@ -81,12 +82,28 @@ func NewWithFactories(factories []ProvisionerFactory, drivers ...Driver) (*Regis
 	for _, c := range r.classes {
 		for name, dep := range c.Dependencies {
 			target, ok := r.byClass[key{dep.Class, dep.Version}]
-			if !dependencyName.MatchString(name) || !ok || !slices.Contains(target.Class().OwnerTypes, dep.Owner) {
+			if !dependencyName.MatchString(name) || !ok || !validOwners(c, target.Class(), dep) {
 				return nil, fmt.Errorf("invalid dependency %q for %s %s", name, c.Name, c.Version)
 			}
 		}
 	}
 	return r, nil
+}
+
+func validOwners(source, target resource.ResourceClass, dep resource.DependencyType) bool {
+	if dep.Owners == nil {
+		return slices.Contains(target.OwnerTypes, dep.Owner)
+	}
+	if dep.Owner != "" || len(dep.Owners) != len(source.OwnerTypes) {
+		return false
+	}
+	for _, owner := range source.OwnerTypes {
+		required := dep.OwnerFor(owner)
+		if !owner.CanUse(required) || !slices.Contains(target.OwnerTypes, required) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Registry) Lookup(c resource.ResourceClass) (Driver, bool) {
@@ -141,6 +158,12 @@ func (r *Registry) ValidateSet(
 	}
 	if err := check(r.validators[key{c.Name, c.Version}].set, set.Spec); err != nil {
 		return fmt.Errorf("%w: %v", resource.ErrConfiguration, err)
+	}
+	if c.Name == CredentialsClass && set.ExpiresAt != nil && time.Until(*set.ExpiresAt) < minimumWindow {
+		return fmt.Errorf("%w: allow at least 11 minutes for certificate issuance", resource.ErrConfiguration)
+	}
+	if c.Name == CredentialsClass && !CertificateSigningEnabled(p) {
+		return fmt.Errorf("%w: enable client certificate approval on the provisioner first", resource.ErrConfiguration)
 	}
 	return d.ValidateSet(ctx, set)
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -114,6 +115,7 @@ func (s *Service) ProcessResource(ctx context.Context, id int64) error {
 		if s.vault == nil && r.DesiredState == resource.Present && driver.RequiresSecrets(d, set) {
 			return s.retry(ctx, r)
 		}
+		certificate := d.Class().Name == driver.CredentialsClass
 		var previous json.RawMessage
 		if r.SecretsCiphertext != "" {
 			if s.vault == nil {
@@ -122,6 +124,18 @@ func (s *Service) ProcessResource(ctx context.Context, id int64) error {
 			previous, err = s.vault.Decrypt(ctx, grantPurpose(r), r.SecretsCiphertext)
 			if err != nil {
 				return s.retry(ctx, r)
+			}
+		}
+		if certificate && r.DesiredState == resource.Present && len(previous) == 0 {
+			cached, err := s.store.CachedCertificate(ctx, r.ResourceSetID, r.OwnerID)
+			if err != nil {
+				return s.retry(ctx, r)
+			}
+			if cached != "" {
+				previous, err = s.vault.Decrypt(ctx, certificatePurpose(r), cached)
+				if err != nil {
+					return s.retry(ctx, r)
+				}
 			}
 		}
 		result, err := s.drivers.Invoke(ctx, d, p, r, deps, previous)
@@ -137,6 +151,16 @@ func (s *Service) ProcessResource(ctx context.Context, id int64) error {
 				return s.retry(ctx, r)
 			}
 			r.SecretsCiphertext = ciphertext
+			if certificate && result.Completed && r.DesiredState == resource.Present {
+				expiry := driver.CertificateExpiry(result.Status)
+				sealed, err := s.vault.Encrypt(ctx, certificatePurpose(r), result.Secrets)
+				if err != nil || sealed == "" || expiry.IsZero() {
+					return s.retry(ctx, r)
+				}
+				if err = s.store.CacheCertificate(ctx, r.ResourceSetID, r.OwnerID, expiry, sealed); err != nil {
+					return s.retry(ctx, r)
+				}
+			}
 		}
 		r.Status = result.Status
 		r.NextAttempt = nil
@@ -175,4 +199,8 @@ func (s *Service) retry(ctx context.Context, r resource.Resource) error {
 		return resource.ErrRelease
 	}
 	return resource.ErrProvision
+}
+
+func certificatePurpose(r resource.Resource) string {
+	return fmt.Sprintf("kubernetes-credentials/%d/%d", r.ResourceSetID, r.OwnerID)
 }

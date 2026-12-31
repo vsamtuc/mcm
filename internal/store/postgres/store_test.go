@@ -141,7 +141,19 @@ func openDB(t *testing.T, dsn string) *sql.DB {
 
 func applyMigrations(t *testing.T, db *sql.DB) {
 	t.Helper()
-	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql", "0005_resource_engine.up.sql", "0006_set_removal.up.sql", "0007_provisioners.up.sql", "0008_dependencies.up.sql", "0009_grant_periods.up.sql", "0010_resource_secrets.up.sql")
+	applyFiles(t, db,
+		"0001_init_schema.up.sql",
+		"0002_resource_ownership.up.sql",
+		"0003_enrollment.up.sql",
+		"0004_team_lifecycle.up.sql",
+		"0005_resource_engine.up.sql",
+		"0006_set_removal.up.sql",
+		"0007_provisioners.up.sql",
+		"0008_dependencies.up.sql",
+		"0009_grant_periods.up.sql",
+		"0010_resource_secrets.up.sql",
+		"0011_certificate_cache.up.sql",
+	)
 }
 
 func applyFiles(t *testing.T, db *sql.DB, files ...string) {
@@ -193,7 +205,18 @@ func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
  INSERT INTO course_enrollments (course_id,student_id) VALUES (1,1);`); err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db, "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql", "0005_resource_engine.up.sql", "0006_set_removal.up.sql", "0007_provisioners.up.sql", "0008_dependencies.up.sql", "0009_grant_periods.up.sql", "0010_resource_secrets.up.sql")
+	applyFiles(t, db,
+		"0002_resource_ownership.up.sql",
+		"0003_enrollment.up.sql",
+		"0004_team_lifecycle.up.sql",
+		"0005_resource_engine.up.sql",
+		"0006_set_removal.up.sql",
+		"0007_provisioners.up.sql",
+		"0008_dependencies.up.sql",
+		"0009_grant_periods.up.sql",
+		"0010_resource_secrets.up.sql",
+		"0011_certificate_cache.up.sql",
+	)
 	store := New(db)
 	seedProfessor(t, db)
 	students, err := store.ListStudents(ctx)
@@ -255,7 +278,18 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db, "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql", "0005_resource_engine.up.sql", "0006_set_removal.up.sql", "0007_provisioners.up.sql", "0008_dependencies.up.sql", "0009_grant_periods.up.sql", "0010_resource_secrets.up.sql")
+	applyFiles(t, db,
+		"0002_resource_ownership.up.sql",
+		"0003_enrollment.up.sql",
+		"0004_team_lifecycle.up.sql",
+		"0005_resource_engine.up.sql",
+		"0006_set_removal.up.sql",
+		"0007_provisioners.up.sql",
+		"0008_dependencies.up.sql",
+		"0009_grant_periods.up.sql",
+		"0010_resource_secrets.up.sql",
+		"0011_certificate_cache.up.sql",
+	)
 	st := New(db)
 	r, err := st.GetResource(ctx, 1)
 	if err != nil || r.OwnerID != 0 {
@@ -265,7 +299,19 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 	if err != nil || c.Active {
 		t.Fatalf("legacy course %+v, error %v", c, err)
 	}
-	applyFiles(t, db, "0010_resource_secrets.down.sql", "0009_grant_periods.down.sql", "0008_dependencies.down.sql", "0007_provisioners.down.sql", "0006_set_removal.down.sql", "0005_resource_engine.down.sql", "0004_team_lifecycle.down.sql", "0003_enrollment.down.sql", "0002_resource_ownership.down.sql", "0002_resource_ownership.up.sql")
+	applyFiles(t, db,
+		"0011_certificate_cache.down.sql",
+		"0010_resource_secrets.down.sql",
+		"0009_grant_periods.down.sql",
+		"0008_dependencies.down.sql",
+		"0007_provisioners.down.sql",
+		"0006_set_removal.down.sql",
+		"0005_resource_engine.down.sql",
+		"0004_team_lifecycle.down.sql",
+		"0003_enrollment.down.sql",
+		"0002_resource_ownership.down.sql",
+		"0002_resource_ownership.up.sql",
+	)
 }
 
 func TestConcurrentFirstAccess(t *testing.T) {
@@ -308,7 +354,17 @@ func TestEnrollmentWindow(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO courses (code,title,term,add_drop_deadline,team_lock_date) VALUES ('TEST','Test','Fall',NOW(),NOW())`); err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db, "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql", "0005_resource_engine.up.sql", "0006_set_removal.up.sql", "0007_provisioners.up.sql", "0008_dependencies.up.sql", "0009_grant_periods.up.sql", "0010_resource_secrets.up.sql")
+	applyFiles(t, db,
+		"0003_enrollment.up.sql",
+		"0004_team_lifecycle.up.sql",
+		"0005_resource_engine.up.sql",
+		"0006_set_removal.up.sql",
+		"0007_provisioners.up.sql",
+		"0008_dependencies.up.sql",
+		"0009_grant_periods.up.sql",
+		"0010_resource_secrets.up.sql",
+		"0011_certificate_cache.up.sql",
+	)
 	s := New(db)
 	const sub = "00000000-0000-0000-0000-000000000022"
 	if err := s.EnsureStudent(ctx, sub, "alex"); err != nil {
@@ -351,7 +407,17 @@ func TestEnrollmentWindow(t *testing.T) {
 	if mine, err := s.StudentCourses(ctx, id); err != nil || len(mine) != 0 {
 		t.Fatalf("courses %v: %v", mine, err)
 	}
-	applyFiles(t, db, "0010_resource_secrets.down.sql", "0009_grant_periods.down.sql", "0008_dependencies.down.sql", "0007_provisioners.down.sql", "0006_set_removal.down.sql", "0005_resource_engine.down.sql", "0004_team_lifecycle.down.sql", "0003_enrollment.down.sql")
+	applyFiles(t, db,
+		"0011_certificate_cache.down.sql",
+		"0010_resource_secrets.down.sql",
+		"0009_grant_periods.down.sql",
+		"0008_dependencies.down.sql",
+		"0007_provisioners.down.sql",
+		"0006_set_removal.down.sql",
+		"0005_resource_engine.down.sql",
+		"0004_team_lifecycle.down.sql",
+		"0003_enrollment.down.sql",
+	)
 }
 
 func TestConcurrentTeamInvitations(t *testing.T) {
@@ -668,7 +734,15 @@ func TestUpgradeDemoAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db, "0005_resource_engine.up.sql", "0006_set_removal.up.sql", "0007_provisioners.up.sql", "0008_dependencies.up.sql", "0009_grant_periods.up.sql", "0010_resource_secrets.up.sql")
+	applyFiles(t, db,
+		"0005_resource_engine.up.sql",
+		"0006_set_removal.up.sql",
+		"0007_provisioners.up.sql",
+		"0008_dependencies.up.sql",
+		"0009_grant_periods.up.sql",
+		"0010_resource_secrets.up.sql",
+		"0011_certificate_cache.up.sql",
+	)
 	if set, err := a.GetResourceSet(ctx, 1); err != nil || set.ProvisionerID != 1 {
 		t.Fatal("demo binding changed", set, err)
 	}

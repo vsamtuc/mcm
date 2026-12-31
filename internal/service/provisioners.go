@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/vsamtuc/mcm/internal/driver"
 	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
@@ -44,6 +45,12 @@ func (s *Service) CourseProvisioners(ctx context.Context, cid, classID int64) ([
 	out := []resource.ProvisionerInfo{}
 	for _, p := range all {
 		if slices.Contains(class.ProvisionerTypes, p.Type) && s.drivers.Provisioners.Available(p.Type) {
+			if class.Name == driver.CredentialsClass {
+				target, err := s.loadProvisioner(ctx, p.ID)
+				if err != nil || !driver.CertificateSigningEnabled(target) {
+					continue
+				}
+			}
 			out = append(out, p)
 		}
 	}
@@ -59,9 +66,14 @@ func (s *Service) Provisioner(ctx context.Context, id int64) (resource.Provision
 		return resource.ProvisionerDetail{}, err
 	}
 	out := resource.ProvisionerDetail{ProvisionerInfo: p.Info()}
-	// Only these two schemas contain exclusively public configuration.
-	if (p.Type == "demo" || p.Type == resource.NullType) && s.drivers != nil && s.drivers.Provisioners.ValidateSpec(p.Type, p.Spec) == nil {
-		out.Spec = p.Spec
+	// Only return validated public settings. The local cluster token is
+	// mounted separately and never appears in the provisioner spec.
+	switch p.Type {
+	case "demo", resource.NullType, driver.LocalKubernetesType:
+		// Validate as an existing record even if this server is outside Kubernetes.
+		if s.drivers != nil && s.drivers.Provisioners.ValidateChange(p.Type, p.Spec, p.Spec) == nil {
+			out.Spec = p.Spec
+		}
 	}
 	return out, nil
 }

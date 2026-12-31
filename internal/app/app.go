@@ -23,7 +23,7 @@ import (
 
 const (
 	// expectedSchemaVersion is the schema version this executable expects the database to be at.
-	expectedSchemaVersion int64 = 10
+	expectedSchemaVersion int64 = 11
 
 	// schemaCheckTimeout is the maximum time to wait for the database schema verification.
 	schemaCheckTimeout = 5 * time.Second
@@ -53,7 +53,10 @@ func (a *App) SetRoleDirectory(directory application.RoleDirectory) {
 func (a *App) Start(ctx context.Context) error {
 	a.log.Info("starting app", "devel_mode", a.devel)
 	a.schemaReady.Store(false)
-	registry, err := driver.New(driver.Demo{}, driver.Namespace{})
+	registry, err := driver.New(
+		driver.Demo{}, driver.Namespace{}, driver.KubernetesCredentials{},
+		driver.Role{}, driver.RoleBinding{},
+	)
 	if err != nil {
 		return err
 	}

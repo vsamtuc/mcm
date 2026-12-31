@@ -23,7 +23,7 @@ func TestNamespace(t *testing.T) {
 	}
 	defer reg.Provisioners.Close()
 	var mu sync.Mutex
-	var obj kubeNamespace
+	var obj kubeObject
 	var posts, deletes int
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
@@ -167,7 +167,7 @@ func TestNamespace(t *testing.T) {
 	step(nil, false)
 	step(nil, false)
 	mu.Lock()
-	obj = kubeNamespace{}
+	obj = kubeObject{}
 	mu.Unlock()
 	step(nil, true)
 	mu.Lock()

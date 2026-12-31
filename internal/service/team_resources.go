@@ -313,9 +313,18 @@ func (s *Service) Grants(ctx context.Context, cid int64) ([]resource.Grant, erro
 		if err != nil {
 			return nil, err
 		}
+		class, err := s.store.GetResourceClass(ctx, set.ResourceClassID)
+		if err != nil {
+			return nil, err
+		}
 		for _, item := range items {
 			if visible(set.OwnerType, item.OwnerID) {
-				out = append(out, grantView(set, item))
+				grant := grantView(set, item)
+				if grant.HasSecrets && class.Name == driver.CredentialsClass {
+					grant.HasSecrets = driver.CertificateExpiry(item.Status).After(time.Now()) &&
+						s.requireStudentOrAdmin(ctx, item.OwnerID) == nil
+				}
+				out = append(out, grant)
 			}
 		}
 	}

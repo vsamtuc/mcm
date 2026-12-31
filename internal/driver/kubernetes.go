@@ -21,6 +21,7 @@ const KubernetesType = "kubernetes"
 type KubernetesFactory struct{}
 
 type clusterConfig struct {
+	CertificateOptions
 	Server               string `json:"server" jsonschema:"description=HTTPS origin of the Kubernetes API server,pattern=^https://"`
 	CertificateAuthority string `json:"certificateAuthority,omitempty" jsonschema:"description=PEM CA bundle. Omit for system trust roots.,minLength=1"`
 	Token                string `json:"token" jsonschema:"description=Bearer token for the target cluster,minLength=1"`
@@ -64,6 +65,9 @@ func (KubernetesFactory) ValidateConfig(previous, next json.RawMessage) error {
 	if err != nil {
 		return err
 	}
+	if err := cfg.CertificateOptions.validate(); err != nil {
+		return err
+	}
 	if previous != nil {
 		old, _, err := parseCluster(previous)
 		if err != nil || old.Server != cfg.Server {
@@ -80,6 +84,8 @@ func (KubernetesFactory) New(p resource.ProvisionerRecord) (Provisioner, error) 
 	}
 	c := newCluster(p, cfg.Server, roots)
 	c.token = cfg.Token
+	c.options = cfg.CertificateOptions
+	c.caPEM = []byte(cfg.CertificateAuthority)
 	return c, nil
 }
 
@@ -100,6 +106,8 @@ func newCluster(p resource.ProvisionerRecord, server string, roots *x509.CertPoo
 }
 
 type cluster struct {
+	options                              CertificateOptions
+	caPEM                                []byte
 	id                                   int64
 	name, kind, server, token, tokenFile string
 	client                               *http.Client

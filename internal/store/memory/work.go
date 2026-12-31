@@ -55,16 +55,22 @@ func (s *Store) RequestDeletion(ctx context.Context, id, studentID int64, cascad
 	if !cascade && r.hasDependents(id) {
 		return resource.ErrDependents
 	}
+	r.scheduleRemoval([]int64{id}, time.Now())
+	return nil
+}
+
+func (r *ResourceStore) scheduleRemoval(queue []int64, now time.Time) {
+	if len(queue) == 0 {
+		return
+	}
 	children := map[int64][]int64{}
-	if cascade {
-		for child, item := range r.resources {
-			for _, parent := range item.Dependencies {
-				children[parent] = append(children[parent], child)
-			}
+
+	for child, item := range r.resources {
+		for _, parent := range item.Dependencies {
+			children[parent] = append(children[parent], child)
 		}
 	}
-	now := time.Now()
-	queue := []int64{id}
+
 	seen := map[int64]bool{}
 	for len(queue) > 0 {
 		next := queue[0]
@@ -76,7 +82,6 @@ func (s *Store) RequestDeletion(ctx context.Context, id, studentID int64, cascad
 		r.resources[next] = requestRemoval(r.resources[next], now)
 		queue = append(queue, children[next]...)
 	}
-	return nil
 }
 func requestRemoval(item resource.Resource, now time.Time) resource.Resource {
 	if item.DesiredState != resource.Absent {
@@ -141,9 +146,20 @@ func (s *Store) ExpireGrants(ctx context.Context, now time.Time) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	var expiredIDs []int64
 	for id, item := range r.resources {
-		if r.sets[item.ResourceSetID].ExpiredAt(now) && item.DesiredState == resource.Present {
-			r.resources[id] = requestRemoval(item, now)
+		entry, ok := r.certificates[item.ResourceSetID][item.OwnerID]
+		expired := ok && item.Phase == resource.Active && !entry.expiration.After(now)
+		if (expired || r.sets[item.ResourceSetID].ExpiredAt(now)) && item.DesiredState == resource.Present {
+			expiredIDs = append(expiredIDs, id)
+		}
+	}
+	r.scheduleRemoval(expiredIDs, now)
+	for _, entries := range r.certificates {
+		for id, entry := range entries {
+			if !entry.expiration.After(now) {
+				delete(entries, id)
+			}
 		}
 	}
 	return nil
@@ -176,4 +192,36 @@ func (s *Store) RequestGrantReleases(ctx context.Context, cid int64, expected re
 		r.resources[id] = requestRemoval(r.resources[id], now)
 	}
 	return nil
+}
+
+type cachedCertificate struct {
+	expiration time.Time
+	ciphertext string
+}
+
+func (s *Store) CachedCertificate(ctx context.Context, setID, studentID int64) (string, error) {
+	r := s.resources
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	entry := r.certificates[setID][studentID]
+	if !entry.expiration.After(time.Now()) {
+		return "", ctx.Err()
+	}
+	return entry.ciphertext, ctx.Err()
+}
+
+func (s *Store) CacheCertificate(
+	ctx context.Context, setID, studentID int64, expiration time.Time, ciphertext string,
+) error {
+	r := s.resources
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.sets[setID]; !ok {
+		return resource.ErrNotFound
+	}
+	if r.certificates[setID] == nil {
+		r.certificates[setID] = make(map[int64]cachedCertificate)
+	}
+	r.certificates[setID][studentID] = cachedCertificate{expiration, ciphertext}
+	return ctx.Err()
 }
