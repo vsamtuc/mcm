@@ -4,6 +4,30 @@ MCM manages courses, teams and access to shared infrastructure. See
 [ARCHITECTURE.md](ARCHITECTURE.md) for the application boundaries, open
 enrollment and resource drivers.
 
+## Versions
+
+MCM uses annotated Git tags of the form `vMAJOR.MINOR.PATCH`, with numbered
+prereleases such as `v0.1.0-beta.1`. The API and CLI may change during beta.
+The database migration number is independent of the release version.
+
+To compare the installed CLI and running server, run
+
+```sh
+mcmctl version
+mcmctl --url http://mcm.minikube version --server
+```
+
+Both commands accept the global `--json` flag. The server also displays its
+version in the UI and exposes it without login at `GET /api/version`.
+Run `mcm --version` or `mcmctl --version` to check a binary offline.
+
+For a release, tag a clean commit before building. `make cli` and
+`make dev-build` use the Git description, including the distance and commit
+hash after a tag and a `-dirty` suffix for tracked edits. Direct Go builds
+use the Go module version when available. For builds outside a Git checkout,
+supply `VERSION` to Make or pass `--build-arg VERSION=...` to Docker.
+Builds without version information report `devel`.
+
 ## Command line
 
 Build the [mcmctl CLI](cmd/mcmctl/README.md) with `make cli`. To connect to

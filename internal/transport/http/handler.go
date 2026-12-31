@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/vsamtuc/mcm/internal/version"
 	"github.com/vsamtuc/mcm/pkg/application"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
@@ -31,6 +32,7 @@ type indexPageData struct {
 	BrandName         string
 	BrandInitials     string
 	BrandTagline      string
+	Version           string
 	Menu              []navLink
 	UserLabel         string
 	UserEmail         string
@@ -133,6 +135,9 @@ func NewMux(schemaReady func() bool, appSvc application.Service, authCfg AuthCon
 	mux.HandleFunc("/courses", uiCourses.handleRoot)
 	mux.HandleFunc("/courses/", uiCourses.handleRoutes)
 	mux.HandleFunc("GET /enroll", uiEnroll.handleRoot)
+	mux.HandleFunc("GET /api/version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, version.Current())
+	})
 	mux.HandleFunc("/livez", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok"))
@@ -155,7 +160,7 @@ func NewMux(schemaReady func() bool, appSvc application.Service, authCfg AuthCon
 	registerProvisionerRoutes(mux, uiCourses)
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case LoginPath, LogoutPath, CallbackPath, "/readyz", "/livez":
+		case LoginPath, LogoutPath, CallbackPath, "/readyz", "/livez", "/api/version":
 		default:
 			if _, ok := auth.UserFrom(r.Context()); ok {
 				if err := appSvc.EnsureProfile(r.Context()); err != nil {
@@ -178,6 +183,7 @@ func defaultIndexPageData(devMode bool) indexPageData {
 		Title:           "Multiuser Cluster Manager",
 		BrandName:       "MCM",
 		BrandInitials:   "M",
+		Version:         version.Current().Version,
 		BrandTagline:    "Student cloud for team projects",
 		UserLabel:       "Sign in",
 		AuthLoginURL:    LoginPath,

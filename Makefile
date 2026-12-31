@@ -2,6 +2,8 @@ KUSTOMIZE ?= kubectl kustomize
 DOCKER ?= docker
 DOCKERHUB_USER ?= vsam
 K8S_NS ?= mcm
+VERSION ?= $(shell git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo devel)
+VERSION_FLAGS = -X github.com/vsamtuc/mcm/internal/version.buildVersion=$(VERSION)
 
 K8S_CONTEXT ?= mcm
 
@@ -40,7 +42,7 @@ minikube-delete:
 	kubectl delete -k deploy/kustomize/overlays/dev
 
 dev-build: migrate-build
-	$(DOCKER) build -t $(DOCKERHUB_USER)/mcm:dev -f build/docker/Dockerfile .
+	$(DOCKER) build --build-arg VERSION="$(VERSION)" -t $(DOCKERHUB_USER)/mcm:dev -f build/docker/Dockerfile .
 
 dev-apply:
 	$(KUSTOMIZE) deploy/kustomize/overlays/dev | kubectl --context=$(K8S_CONTEXT) apply -n $(K8S_NS) -f -
@@ -66,7 +68,7 @@ prod-migrate:
 
 .PHONY: cli
 cli:
-	go build -o bin/mcmctl ./cmd/mcmctl
+	go build -ldflags "$(VERSION_FLAGS)" -o bin/mcmctl ./cmd/mcmctl
 
 .PHONY: openbao-install
 BAO_STATE ?= $(HOME)/.mcm/openbao-$(K8S_CONTEXT)

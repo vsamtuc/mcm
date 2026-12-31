@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/vsamtuc/mcm/internal/version"
 )
 
 const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
@@ -25,6 +27,7 @@ const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
   token                                        Print the saved session's access token, refreshing if needed
   logout                                       Remove the saved session
   dashboard                                    Show identity, roles, academic ID and courses
+  version [--server]                           Show the CLI or server version
   health                                       Check API readiness
 
   course list | get ID
@@ -106,6 +109,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 	flags.SetOutput(diagnostics)
 	flags.StringVar(&c.base, "url", os.Getenv("MCM_URL"), "MCM API base URL")
 	flags.BoolVar(&c.json, "json", false, "machine-readable JSON")
+	showVersion := flags.Bool("version", false, "print the CLI version and exit")
 	flags.Usage = func() { fmt.Fprint(out, usage) }
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -114,6 +118,10 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 		return err
 	}
 	args = flags.Args()
+	if *showVersion || (len(args) == 1 && args[0] == "version") {
+		return c.printVersion(version.Current())
+	}
+	serverVersion := len(args) == 2 && args[0] == "version" && args[1] == "--server"
 	if len(args) == 0 || args[0] == "help" || args[len(args)-1] == "--help" || args[len(args)-1] == "-h" {
 		flags.Usage()
 		return nil
@@ -146,13 +154,20 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 		_, err := fmt.Fprintln(c.out, c.token)
 		return err
 	}
-	if args[0] == "health" && len(args) == 1 {
+	if serverVersion || (args[0] == "health" && len(args) == 1) {
 		if c.base == "" {
 			if _, err := c.load(); err != nil {
 				return errors.New("set MCM_URL or --url")
 			}
 		}
 		c.token, c.dev = "", ""
+		if serverVersion {
+			var info version.Info
+			if err := c.do("GET", "/api/version", nil, &info); err != nil {
+				return err
+			}
+			return c.printVersion(info)
+		}
 		return c.request("GET", "/readyz", nil, nil)
 	}
 	if c.token != "" && c.dev != "" {
@@ -173,6 +188,17 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 		}
 	}
 	return c.command(args)
+}
+
+func (c *cli) printVersion(info version.Info) error {
+	if info.Version == "" {
+		return errors.New("missing version in API response")
+	}
+	if c.json {
+		return json.NewEncoder(c.out).Encode(info)
+	}
+	_, err := fmt.Fprintln(c.out, clean(info.Version))
+	return err
 }
 
 func checkURL(raw string) error {

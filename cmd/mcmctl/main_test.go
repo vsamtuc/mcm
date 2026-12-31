@@ -256,3 +256,40 @@ func TestBearerAndRedirect(t *testing.T) {
 		t.Fatalf("redirect: %v", err)
 	}
 }
+
+func TestVersion(t *testing.T) {
+	t.Setenv("MCM_URL", "invalid")
+	t.Setenv("MCM_TOKEN", "unused")
+	t.Setenv("MCM_DEV_USER", "unused")
+	var out bytes.Buffer
+	if err := run(t.Context(), []string{"--version"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	local := strings.TrimSpace(out.String())
+	if local == "" {
+		t.Fatal("empty CLI version")
+	}
+
+	mux, err := api.NewMux(nil, service.New(memory.New()), api.AuthConfig{DevMode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("X-MCM-Dev-User") != "" {
+			t.Error("version request sent credentials")
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	defer server.Close()
+	t.Setenv("MCM_URL", server.URL)
+	for _, command := range []string{"--json version", "--json version --server"} {
+		out.Reset()
+		if err := run(t.Context(), strings.Fields(command), &out, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		var info map[string]string
+		if err := json.Unmarshal(out.Bytes(), &info); err != nil || info["version"] != local {
+			t.Errorf("%s returned %q, want version %q", command, out.String(), local)
+		}
+	}
+}

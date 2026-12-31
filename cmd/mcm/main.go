@@ -17,6 +17,7 @@ import (
 	authjwt "github.com/vsamtuc/mcm/internal/auth/jwt"
 	"github.com/vsamtuc/mcm/internal/auth/keycloak"
 	httpx "github.com/vsamtuc/mcm/internal/transport/http"
+	"github.com/vsamtuc/mcm/internal/version"
 	"github.com/vsamtuc/mcm/pkg/auth"
 )
 
@@ -80,7 +81,7 @@ func main() {
 		devMW := devauth.New(devauth.Config{
 			CookieName:  httpx.SessionCookieName,
 			DefaultUser: auth.User{Subject: "dev-admin", Username: "Dev Admin", Email: "dev-admin@example.com", Roles: []string{"admin", "professor"}},
-			SkipPaths:   []string{"/livez", "/readyz"},
+			SkipPaths:   []string{"/livez", "/readyz", "/api/version"},
 		})
 		authHandler = devMW.Wrap(handler)
 	} else {
@@ -119,7 +120,11 @@ func main() {
 }
 
 func withAuthMiddleware(next http.Handler, issuerURL, browserIssuerURL, clientID string) (http.Handler, error) {
-	skipPaths := []string{"/", "/courses", "/provisioners", "/enroll", httpx.LoginPath, httpx.LogoutPath, httpx.CallbackPath, "/livez", "/readyz"}
+	skipPaths := []string{
+		"/", "/courses", "/provisioners", "/enroll",
+		httpx.LoginPath, httpx.LogoutPath, httpx.CallbackPath,
+		"/livez", "/readyz", "/api/version",
+	}
 	skipPaths = append(skipPaths, additionalSkipPaths()...)
 	mw, err := authjwt.New(context.Background(), authjwt.Config{
 		IssuerURL:        issuerURL,
@@ -214,7 +219,12 @@ func (r *statusRecorder) WriteHeader(code int) {
 func parseFlags() bool {
 	defaultDevel := envDevelEnabled()
 	devel := flag.Bool("devel", defaultDevel, "enable development mode (equivalent to setting MCM_DEVEL_MODE)")
+	showVersion := flag.Bool("version", false, "print the MCM server version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version.Current().Version)
+		os.Exit(0)
+	}
 	return *devel
 }
 
