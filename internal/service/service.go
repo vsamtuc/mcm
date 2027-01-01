@@ -123,12 +123,20 @@ func (s *Service) GetCourse(ctx context.Context, id int64) (course.Course, error
 
 // CreateCourse creates a new course. Requires admin or professor role.
 func (s *Service) CreateCourse(ctx context.Context, input course.CreateCourseInput) (course.Course, error) {
+	input, err := s.prepareCourse(ctx, input)
+	if err != nil {
+		return course.Course{}, err
+	}
+	return s.store.CreateCourse(ctx, input)
+}
+
+func (s *Service) prepareCourse(ctx context.Context, input course.CreateCourseInput) (course.CreateCourseInput, error) {
 	user, ok := auth.UserFrom(ctx)
 	if !ok {
-		return course.Course{}, course.ErrUnauthenticated
+		return input, course.ErrUnauthenticated
 	}
 	if !user.HasAnyRole("admin", "professor") {
-		return course.Course{}, course.ErrForbidden
+		return input, course.ErrForbidden
 	}
 	// Link an existing professor profile as primary so the creator can manage the course.
 	if user.HasRole("professor") && user.Subject != "" && (!user.HasRole("admin") || len(input.Instructors) == 0) {
@@ -143,10 +151,10 @@ func (s *Service) CreateCourse(ctx context.Context, input course.CreateCourseInp
 			}
 			input.Instructors = instructors
 		} else if !errors.Is(err, course.ErrNotFound) {
-			return course.Course{}, err
+			return input, err
 		}
 	}
-	return s.store.CreateCourse(ctx, input)
+	return input, nil
 }
 
 func (s *Service) UpdateCourse(ctx context.Context, id int64, input course.UpdateCourseInput) (course.Course, error) {

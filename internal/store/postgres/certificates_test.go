@@ -147,7 +147,7 @@ func exerciseCertificates(t *testing.T, st interface {
 	})
 	check(err)
 	create := func() resource.ResourceSet {
-		set, err := svc.CreateResourceSet(prof, c.ID, 3, target.ID, resource.OwnerTypeStudent, nil, nil, &end)
+		set, err := svc.CreateResourceSet(prof, c.ID, "", 3, target.ID, resource.OwnerTypeStudent, nil, nil, &end)
 		check(err)
 		return set
 	}
@@ -263,24 +263,24 @@ func exerciseCertificates(t *testing.T, st interface {
 			_, err = svc.ChangeTeam(alice, c.ID, course.TeamChange{Action: "ready", TeamID: team.ID})
 			check(err)
 		}
-		ns, err := svc.CreateResourceSet(prof, c.ID, 2, target.ID, owner, nil, nil, nil)
+		ns, err := svc.CreateResourceSet(prof, c.ID, "", 2, target.ID, owner, nil, nil, nil)
 		check(err)
 		dep := resource.Bindings{"namespace": ns.ID}
-		if _, err = svc.CreateResourceSet(prof, c.ID, 4, otherTarget.ID, owner, rules, dep, nil); !errors.Is(err, resource.ErrDependency) {
+		if _, err = svc.CreateResourceSet(prof, c.ID, "", 4, otherTarget.ID, owner, rules, dep, nil); !errors.Is(err, resource.ErrDependency) {
 			t.Fatal("cross-provisioner role", err)
 		}
-		role, err := svc.CreateResourceSet(prof, c.ID, 4, target.ID, owner, rules, dep, nil)
+		role, err := svc.CreateResourceSet(prof, c.ID, "", 4, target.ID, owner, rules, dep, nil)
 		check(err)
 		deps := resource.Bindings{"role": role.ID, "credentials": another.ID}
 		if owner == personal {
-			if _, err = svc.CreateResourceSet(prof, c.ID, 5, target.ID, member, nil, deps, nil); !errors.Is(err, resource.ErrDependency) {
+			if _, err = svc.CreateResourceSet(prof, c.ID, "", 5, target.ID, member, nil, deps, nil); !errors.Is(err, resource.ErrDependency) {
 				t.Fatal("membership bound personal role", err)
 			}
 		}
-		if _, err = svc.CreateResourceSet(prof, c.ID, 5, otherTarget.ID, bindingOwner, nil, deps, nil); !errors.Is(err, resource.ErrDependency) {
+		if _, err = svc.CreateResourceSet(prof, c.ID, "", 5, otherTarget.ID, bindingOwner, nil, deps, nil); !errors.Is(err, resource.ErrDependency) {
 			t.Fatal("cross-provisioner rolebinding", err)
 		}
-		binding, err := svc.CreateResourceSet(prof, c.ID, 5, target.ID, bindingOwner, nil, deps, nil)
+		binding, err := svc.CreateResourceSet(prof, c.ID, "", 5, target.ID, bindingOwner, nil, deps, nil)
 		check(err)
 		n := activate(ns)
 		r := activate(role)

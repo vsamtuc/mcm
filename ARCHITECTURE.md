@@ -248,6 +248,22 @@ can inspect field documentation, export schemas for an editor, validate
 JSON and submit it from files or standard input. The server always
 validates submissions, including those checked by a client.
 
+### Editing and transferring definitions
+
+The set editor renders the driver's JSON Schema, including local references
+and nested rule lists. Raw JSON and YAML share the same conversion code with
+the CLI. Both paths submit an object for driver validation. Expiration,
+ownership, provisioners and dependencies remain separate from the driver spec.
+
+Versioned [manifests](pkg/application/manifest.go) describe a Course or a
+Provisioner. The API validates the envelope against a generated JSON Schema.
+The course service resolves instructor usernames and provisioner names,
+orders the resource sets by prerequisite and runs the normal driver and
+dependency checks. The store translates temporary IDs to persisted IDs
+inside a single transaction. Migration 0012 preserves names within a course.
+Exports contain definitions only. Provisioner manifests are admin-only and
+the exporter includes only public configuration fields.
+
 ### Ownership and dependencies
 
 The driver declares named inputs in `ResourceClass.Dependencies`. Each

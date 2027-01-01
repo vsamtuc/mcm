@@ -71,6 +71,7 @@ type TeamInfo struct {
 }
 
 type ResourceSet struct {
+	Name         string     `json:"name,omitempty"`
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 	Dependencies Bindings   `json:"dependencies,omitempty"`
 	Deleting     bool       `json:"deleting"`

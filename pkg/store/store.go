@@ -15,6 +15,7 @@ type Store interface {
 
 	ListCourses(ctx context.Context) ([]course.Course, error)
 	GetCourse(ctx context.Context, id int64) (course.Course, error)
+	ImportCourse(ctx context.Context, input course.CreateCourseInput, active bool, sets []resource.ResourceSet) (course.Course, error)
 	CreateCourse(ctx context.Context, input course.CreateCourseInput) (course.Course, error)
 	UpdateCourse(ctx context.Context, id int64, input course.UpdateCourseInput) (course.Course, error)
 	DeleteCourse(ctx context.Context, id int64) error
@@ -55,3 +56,28 @@ type BuildGrantSpec func(
 	map[string]resource.Resource,
 	map[string]bool,
 ) (json.RawMessage, error)
+
+// InsertSets translates the plan's one-based local IDs into persisted IDs.
+// Callers hold a transaction or an exclusive lock for the entire course.
+func InsertSets(courseID int64, sets []resource.ResourceSet, insert func(resource.ResourceSet) (resource.ResourceSet, error)) error {
+	ids := map[int64]int64{}
+	for _, set := range sets {
+		set.CourseID = courseID
+		local := set.ID
+		set.ID = 0
+		bindings := resource.Bindings{}
+		for name, dep := range set.Dependencies {
+			if ids[dep] == 0 {
+				return resource.ErrDependency
+			}
+			bindings[name] = ids[dep]
+		}
+		set.Dependencies = bindings
+		created, err := insert(set)
+		if err != nil {
+			return err
+		}
+		ids[local] = created.ID
+	}
+	return nil
+}

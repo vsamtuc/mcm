@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vsamtuc/mcm/internal/document"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/resource"
 )
@@ -34,6 +35,7 @@ func registerResourceRoutes(mux *http.ServeMux, h *coursePageHandler) {
 	mux.HandleFunc("DELETE /api/courses/{id}/grants/{grant}", withCourseID(h.grantAction))
 	mux.HandleFunc("POST /courses/{id}/team-sets/{set}/acquire", withCourseID(h.grantAction))
 	mux.HandleFunc("POST /courses/{id}/grants/{grant}/release", withCourseID(h.grantAction))
+	mux.HandleFunc("POST /api/resource-spec/convert", convertSpec)
 	mux.HandleFunc("GET /api/resource-classes/{id}/schemas/{kind}", withPositiveID("class", func(w http.ResponseWriter, r *http.Request, id int64) {
 		schemas, err := h.service.ResourceSchemas(r.Context(), id)
 		if err != nil {
@@ -115,7 +117,12 @@ func (h *coursePageHandler) teamSets(ctx context.Context, cid int64) ([]resource
 					p := resource.Plan(set.ID, sets)
 					plan = &p
 				}
-				result = append(result, resource.TeamSet{ExpiresAt: set.ExpiresAt, OwnerType: set.OwnerType, Plan: plan, Dependencies: set.Dependencies, ProvisionerID: set.ProvisionerID, Deleting: set.Deleting, AllocationCount: count, ID: set.ID, ClassID: class.ID, Name: class.Name, Version: class.Version, Limit: limit})
+				result = append(result, resource.TeamSet{
+					SetName: set.Name, ExpiresAt: set.ExpiresAt, OwnerType: set.OwnerType,
+					Plan: plan, Dependencies: set.Dependencies, ProvisionerID: set.ProvisionerID,
+					Deleting: set.Deleting, AllocationCount: count, ID: set.ID,
+					ClassID: class.ID, Name: class.Name, Version: class.Version, Limit: limit,
+				})
 				break
 			}
 		}
@@ -125,6 +132,7 @@ func (h *coursePageHandler) teamSets(ctx context.Context, cid int64) ([]resource
 
 func (h *coursePageHandler) createTeamSet(w http.ResponseWriter, r *http.Request, cid int64) {
 	var in struct {
+		Name          string                     `json:"name"`
 		ExpiresAt     *time.Time                 `json:"expires_at"`
 		OwnerType     resource.ResourceOwnerType `json:"owner_type"`
 		Dependencies  resource.Bindings          `json:"dependencies,omitempty"`
@@ -133,15 +141,21 @@ func (h *coursePageHandler) createTeamSet(w http.ResponseWriter, r *http.Request
 		Limit         *int                       `json:"limit"`
 		Spec          json.RawMessage            `json:"spec"`
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 65536)
 	form := r.Pattern == "POST /courses/{id}/team-sets"
 	if form {
+		// A URL-encoded byte can occupy three bytes in a form body.
+		r.Body = http.MaxBytesReader(w, r.Body, 4*document.SpecLimit)
+		if r.ParseForm() != nil {
+			writeError(w, 400, "invalid or oversized resource set form")
+			return
+		}
 		var err error
 		in.Dependencies, err = formBindings(r)
 		if err != nil {
 			writeError(w, 400, "invalid dependency")
 			return
 		}
+		in.Name = r.PostFormValue("name")
 		in.OwnerType = resource.ResourceOwnerType(r.PostFormValue("owner_type"))
 		in.ClassID, _ = strconv.ParseInt(r.PostFormValue("class_id"), 10, 64)
 		if raw := r.PostFormValue("provisioner_id"); raw != "" {
@@ -152,10 +166,13 @@ func (h *coursePageHandler) createTeamSet(w http.ResponseWriter, r *http.Request
 			}
 			in.ProvisionerID = id
 		}
-		limit, e := strconv.Atoi(r.PostFormValue("limit"))
-		if e != nil {
-			writeError(w, 400, "invalid limit")
-			return
+		if raw := r.PostFormValue("limit"); raw != "" {
+			limit, e := strconv.Atoi(raw)
+			if e != nil {
+				writeError(w, 400, "invalid limit")
+				return
+			}
+			in.Limit = &limit
 		}
 		if raw := r.PostFormValue("expires_at"); raw != "" {
 			end, err := time.Parse(deadlineLayout, raw)
@@ -165,12 +182,21 @@ func (h *coursePageHandler) createTeamSet(w http.ResponseWriter, r *http.Request
 			}
 			in.ExpiresAt = &end
 		}
-		in.Limit = &limit
-		in.Spec = json.RawMessage(r.PostFormValue("spec"))
+		if raw := r.PostFormValue("spec"); raw != "" {
+			if len(raw) > document.SpecLimit {
+				writeError(w, 400, "spec exceeds 64 KiB")
+				return
+			}
+			in.Spec, err = document.JSON([]byte(raw))
+			if err != nil {
+				writeError(w, 400, err.Error())
+				return
+			}
+		}
 	} else {
-		dec := json.NewDecoder(r.Body)
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, document.SpecLimit+4096))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF {
+		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || len(in.Spec) > document.SpecLimit {
 			writeError(w, 400, "invalid team set")
 			return
 		}
@@ -200,7 +226,8 @@ func (h *coursePageHandler) createTeamSet(w http.ResponseWriter, r *http.Request
 	if in.OwnerType == "" {
 		in.OwnerType = resource.OwnerTypeTeam
 	}
-	set, err := h.service.CreateResourceSet(r.Context(), cid, in.ClassID, in.ProvisionerID, in.OwnerType, spec, in.Dependencies, in.ExpiresAt)
+	set, err := h.service.CreateResourceSet(r.Context(), cid, in.Name, in.ClassID,
+		in.ProvisionerID, in.OwnerType, spec, in.Dependencies, in.ExpiresAt)
 	if err != nil {
 		handleCourseError(w, err)
 		return
@@ -382,4 +409,29 @@ func (h *coursePageHandler) revealSecrets(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, 200, secrets)
+}
+
+// convertSpec shares the CLI parser with the browser's structured editor.
+func convertSpec(w http.ResponseWriter, r *http.Request) {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, document.SpecLimit))
+	if err != nil {
+		writeError(w, 400, "spec exceeds 64 KiB")
+		return
+	}
+	spec, err := document.JSON(raw)
+	if err != nil {
+		writeError(w, 400, err.Error())
+		return
+	}
+	if r.URL.Query().Get("format") == "yaml" {
+		b, err := document.YAML(spec)
+		if err != nil {
+			writeError(w, 400, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Write(b)
+		return
+	}
+	writeJSON(w, 200, spec)
 }

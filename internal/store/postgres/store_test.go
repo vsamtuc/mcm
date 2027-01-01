@@ -153,6 +153,7 @@ func applyMigrations(t *testing.T, db *sql.DB) {
 		"0009_grant_periods.up.sql",
 		"0010_resource_secrets.up.sql",
 		"0011_certificate_cache.up.sql",
+		"0012_set_names.up.sql",
 	)
 }
 
@@ -216,6 +217,7 @@ func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
 		"0009_grant_periods.up.sql",
 		"0010_resource_secrets.up.sql",
 		"0011_certificate_cache.up.sql",
+		"0012_set_names.up.sql",
 	)
 	store := New(db)
 	seedProfessor(t, db)
@@ -289,6 +291,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 		"0009_grant_periods.up.sql",
 		"0010_resource_secrets.up.sql",
 		"0011_certificate_cache.up.sql",
+		"0012_set_names.up.sql",
 	)
 	st := New(db)
 	r, err := st.GetResource(ctx, 1)
@@ -300,6 +303,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 		t.Fatalf("legacy course %+v, error %v", c, err)
 	}
 	applyFiles(t, db,
+		"0012_set_names.down.sql",
 		"0011_certificate_cache.down.sql",
 		"0010_resource_secrets.down.sql",
 		"0009_grant_periods.down.sql",
@@ -364,6 +368,7 @@ func TestEnrollmentWindow(t *testing.T) {
 		"0009_grant_periods.up.sql",
 		"0010_resource_secrets.up.sql",
 		"0011_certificate_cache.up.sql",
+		"0012_set_names.up.sql",
 	)
 	s := New(db)
 	const sub = "00000000-0000-0000-0000-000000000022"
@@ -408,6 +413,7 @@ func TestEnrollmentWindow(t *testing.T) {
 		t.Fatalf("courses %v: %v", mine, err)
 	}
 	applyFiles(t, db,
+		"0012_set_names.down.sql",
 		"0011_certificate_cache.down.sql",
 		"0010_resource_secrets.down.sql",
 		"0009_grant_periods.down.sql",
@@ -676,7 +682,7 @@ func TestProvisionerWorkAcrossReplicas(t *testing.T) {
 	if _, err = svc.ChangeTeam(alice, c.ID, course.TeamChange{Action: "ready", TeamID: team.ID}); err != nil {
 		t.Fatal(err)
 	}
-	set, err := svc.CreateResourceSet(admin, c.ID, 1, 0, resource.OwnerTypeTeam, map[string]interface{}{"prefix": "lab"}, nil, nil)
+	set, err := svc.CreateResourceSet(admin, c.ID, "", 1, 0, resource.OwnerTypeTeam, map[string]interface{}{"prefix": "lab"}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -742,6 +748,7 @@ func TestUpgradeDemoAllocation(t *testing.T) {
 		"0009_grant_periods.up.sql",
 		"0010_resource_secrets.up.sql",
 		"0011_certificate_cache.up.sql",
+		"0012_set_names.up.sql",
 	)
 	if set, err := a.GetResourceSet(ctx, 1); err != nil || set.ProvisionerID != 1 {
 		t.Fatal("demo binding changed", set, err)
@@ -805,7 +812,7 @@ func TestRemoveResourceSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	makeSet := func() resource.ResourceSet {
-		set, err := svc.CreateResourceSet(admin, c.ID, 1, target.ID, resource.OwnerTypeTeam, nil, nil, nil)
+		set, err := svc.CreateResourceSet(admin, c.ID, "", 1, target.ID, resource.OwnerTypeTeam, nil, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

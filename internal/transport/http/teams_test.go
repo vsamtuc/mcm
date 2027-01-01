@@ -97,7 +97,8 @@ func TestTeamWorkflow(t *testing.T) {
 		t.Fatal("leaked configuration")
 	}
 	request("prof", "GET", "/courses/1", "", 200,
-		"Manage teams", `name="provisioner_id"`, "lab", "Role name and rules",
+		"Manage teams", "data-spec-editor", "YAML", "Certificate expiry (UTC, required)",
+		`name="provisioner_id"`, "lab", "Role name and rules",
 		"role · kubernetes-role v1 · Team", "role · kubernetes-role v1 · Student",
 		"credentials · kubernetes-credentials v1 · Student",
 	)
@@ -182,7 +183,16 @@ func TestTeamWorkflow(t *testing.T) {
 	request("other", "POST", "/courses/1/team-sets", "class_id=1&limit=2", 403)
 	request("prof", "POST", "/api/courses/1/team-sets", `{"class_id":1,"expires_at":"2000-01-01T00:00:00Z"}`, 409)
 	request("prof", "POST", "/courses/1/team-sets", "class_id=1&limit=2&expires_at=bad", 400)
-	request("prof", "POST", "/courses/1/team-sets", "class_id=1&limit=2&provisioner_id=2&expires_at=2099-01-01T00:00", 303)
+	request("prof", "POST", "/api/resource-spec/convert?format=yaml", `{"prefix":"lab"}`, 200, "prefix: lab")
+	request("prof", "POST", "/api/resource-spec/convert", "prefix: lab", 200, `"prefix":"lab"`)
+	request("prof", "POST", "/courses/1/team-sets", "class_id=1&spec=limit%3A+0", 400)
+	request("prof", "POST", "/courses/1/team-sets", "class_id=1&name=Bad", 400)
+	request("prof", "POST", "/courses/1/team-sets", "class_id=1&name=lab-one&spec=limit%3A+2&provisioner_id=2&expires_at=2099-01-01T00:00", 303)
+	request("prof", "POST", "/courses/1/team-sets", "class_id=1&name=lab-one", 409)
+	request("prof", "GET", "/api/manifests/courses/CS1", "", 200, "lab-one", `"limit":2`)
+	request("prof", "GET", "/api/manifests/schemas/Course", "", 200, "resource_sets", "apiVersion")
+	request("prof", "GET", "/api/manifests/schemas/Provisioner", "", 200, "config")
+	request("prof", "POST", "/api/manifests", `{"apiVersion":"mcm/v1alpha1","kind":"Course","spec":{"unexpected":1}}`, 400)
 	request("prof", "GET", "/courses/1", "", 200, "Expires 01 Jan 2099")
 	request("prof", "PUT", "/api/courses/1", `{"active":false}`, 200)
 	for _, page := range []struct{ user, path string }{{"alice", ui}, {"prof", "/courses/1/resources"}} {

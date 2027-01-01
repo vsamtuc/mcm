@@ -11,6 +11,9 @@ import (
 
 // Service exposes the application use cases to the transport layer.
 type Service interface {
+	ImportCourse(context.Context, CourseSpec) (course.Course, error)
+	ExportCourse(context.Context, string) (CourseManifest, error)
+	ExportProvisioner(context.Context, string) (ProvisionerManifest, error)
 	CourseDirectory(ctx context.Context, courseID int64) (course.Directory, error)
 	TeamPage(ctx context.Context, courseID int64) ([]course.Team, course.Usernames, []course.RosterEntry, error)
 	ChangeTeamByUsername(ctx context.Context, courseID int64, change course.TeamChange, username string) (course.Team, error)
@@ -117,7 +120,7 @@ type Service interface {
 
 	// Create a ResourceSet for the given course and resource class.
 	CreateResourceSet(ctx context.Context,
-		courseID int64, rcID, provisionerID int64, ownerType resource.ResourceOwnerType,
+		courseID int64, name string, rcID, provisionerID int64, ownerType resource.ResourceOwnerType,
 		spec map[string]interface{}, dependencies resource.Bindings, expiresAt *time.Time) (resource.ResourceSet, error)
 
 	AcquireGrant(ctx context.Context, cid, setID int64) (resource.Grant, error)

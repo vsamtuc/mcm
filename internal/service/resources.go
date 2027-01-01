@@ -11,6 +11,7 @@ import (
 	"github.com/vsamtuc/mcm/internal/driver"
 	"github.com/vsamtuc/mcm/pkg/auth"
 	"github.com/vsamtuc/mcm/pkg/course"
+	"github.com/vsamtuc/mcm/pkg/naming"
 	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
@@ -240,55 +241,70 @@ func (s *Service) ListResourcesBySet(ctx context.Context, resourceSetID int64) (
 	return s.store.ListResourcesBySet(ctx, resourceSetID)
 }
 
-func (s *Service) CreateResourceSet(ctx context.Context, courseID int64, rcID, provisionerID int64, ownerType resource.ResourceOwnerType, spec map[string]interface{}, deps resource.Bindings, expiresAt *time.Time) (resource.ResourceSet, error) {
+func (s *Service) CreateResourceSet(
+	ctx context.Context, courseID int64, name string, rcID, provisionerID int64,
+	ownerType resource.ResourceOwnerType, spec map[string]interface{},
+	deps resource.Bindings, expiresAt *time.Time,
+) (resource.ResourceSet, error) {
 	if err := s.requireCourseManager(ctx, courseID); err != nil {
 		return resource.ResourceSet{}, err
+	}
+	if name != "" && !naming.ValidLabel(name) {
+		return resource.ResourceSet{}, errors.New("set name must be an RFC 1035 label of up to 63 characters")
 	}
 	specRaw, err := marshalSpec(spec)
 	if err != nil {
 		return resource.ResourceSet{}, err
 	}
 	rs := resource.ResourceSet{
-		CourseID:        courseID,
-		ResourceClassID: rcID,
-		Dependencies:    deps,
-		ExpiresAt:       expiresAt,
-		OwnerType:       ownerType,
-		Spec:            specRaw,
+		Name: name, ProvisionerID: provisionerID,
+		CourseID: courseID, ResourceClassID: rcID,
+		Dependencies: deps,
+		ExpiresAt:    expiresAt,
+		OwnerType:    ownerType,
+		Spec:         specRaw,
 	}
-	if !ownerType.Supported() {
-		return resource.ResourceSet{}, resource.ErrDependency
+	if err = s.validateSet(ctx, rs, s.store.GetResourceSet); err != nil {
+		return resource.ResourceSet{}, err
+	}
+	return s.store.CreateResourceSet(ctx, rs)
+}
+
+func (s *Service) validateSet(ctx context.Context, rs resource.ResourceSet,
+	lookup func(context.Context, int64) (resource.ResourceSet, error)) error {
+	if !rs.OwnerType.Supported() {
+		return resource.ErrDependency
 	}
 	d, err := s.driverFor(ctx, rs)
 	if err != nil {
-		return resource.ResourceSet{}, err
+		return err
 	}
-	rs.ProvisionerID = provisionerID
+
 	p, err := s.loadProvisioner(ctx, rs.ProvisionerID)
 	if err != nil {
-		return resource.ResourceSet{}, err
+		return err
 	}
 	if err = s.drivers.ValidateSet(ctx, d, rs, p); err != nil {
-		return resource.ResourceSet{}, err
+		return err
 	}
 	if s.vault == nil && driver.RequiresSecrets(d, rs) {
-		return resource.ResourceSet{}, resource.ErrSecretsUnavailable
+		return resource.ErrSecretsUnavailable
 	}
-	for name, id := range deps {
-		target, err := s.store.GetResourceSet(ctx, id)
-		if err != nil || target.CourseID != courseID || target.Deleting || !ownerType.CanUse(target.OwnerType) {
-			return resource.ResourceSet{}, resource.ErrDependency
+	for name, id := range rs.Dependencies {
+		target, err := lookup(ctx, id)
+		if err != nil || target.CourseID != rs.CourseID || target.Deleting || !rs.OwnerType.CanUse(target.OwnerType) {
+			return resource.ErrDependency
 		}
 		limit, err := target.OwnerLimit()
 		if err != nil || limit != 1 {
-			return resource.ResourceSet{}, resource.ErrAmbiguous
+			return resource.ErrAmbiguous
 		}
 		other, err := s.driverFor(ctx, target)
 		if err != nil || !d.Class().Dependencies[name].Matches(other.Class(), rs, target) {
-			return resource.ResourceSet{}, resource.ErrDependency
+			return resource.ErrDependency
 		}
 	}
-	return s.store.CreateResourceSet(ctx, rs)
+	return nil
 }
 
 // RemoveResourceSet closes the set to acquisitions and schedules all outstanding

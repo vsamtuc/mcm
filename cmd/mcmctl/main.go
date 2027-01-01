@@ -30,6 +30,10 @@ const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
   version [--server]                           Show the CLI or server version
   health                                       Check API readiness
 
+  import FILE|-                                Create from a YAML or JSON manifest
+  course export ID-or-CODE                     Write YAML (global --json for JSON)
+  provisioner export ID-or-NAME                Admin only, credentials omitted
+
   course list | get ID
   course mine                                  Enrolled courses, managed courses, or all for admins
   course available                             Open courses you can join (students only)
@@ -62,7 +66,7 @@ const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
   resource release COURSE GRANT [--cascade] --yes
   resource remove-set COURSE SET [--cascade] --yes  (deletes all resources in the set)
   resource schema CLASS set|resource|status|secrets
-  resource create-set COURSE CLASS [--owner team|student|student-in-team]
+  resource create-set COURSE CLASS [--name NAME] [--owner team|student|student-in-team]
       [--depends NAME=SET]... [--provisioner ID] [--expires-at RFC3339] [--limit N] [--spec FILE|-]
   team list COURSE [--status forming|pending|finalized|disbanded]
   team get COURSE TEAM

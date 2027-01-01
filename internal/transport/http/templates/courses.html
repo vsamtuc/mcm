@@ -90,7 +90,7 @@
     <p>Students request resources on the Teams page. Team and membership grants require a finalized team. Prerequisite sets must have a limit of one.</p>
     {{range .TeamSets}}
       <div class="border-t border-base-300 pt-3 space-y-2">
-        <p><strong>Set #{{.ID}} · {{.Name}} {{.Version}}</strong> · Provisioner {{index $.TargetNames .ProvisionerID}} (#{{.ProvisionerID}}) · {{.OwnerType}} · Limit per owner {{.Limit}}</p>
+        <p><strong>Set #{{.ID}} · {{if .SetName}}{{.SetName}} · {{end}} {{.Name}} {{.Version}}</strong> · Provisioner {{index $.TargetNames .ProvisionerID}} (#{{.ProvisionerID}}) · {{.OwnerType}} · Limit per owner {{.Limit}}</p>
         {{range $name,$target := .Dependencies}}<p>Requires {{$name}} · Set #{{$target}}</p>{{end}}
         {{if .ExpiresAt}}<span>{{if .Expired}}Expired{{else}}Expires{{end}} {{.ExpiresAt.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}</span>{{end}}
         {{if .Deleting}}
@@ -121,6 +121,9 @@
     <summary class="cursor-pointer font-semibold">Create {{$class.Name}} {{$class.Version}} · {{$owner}}</summary>
     <form method="post" action="/courses/{{$.Course.ID}}/team-sets" class="flex flex-wrap items-end gap-3 border-t border-base-300 pt-3">
       <p class="w-full">{{$class.Description}}</p>
+      <label>Set name (optional)
+        <input class="input input-bordered block" name="name" maxlength="63" pattern="[a-z]([a-z0-9\-]*[a-z0-9])?" placeholder="lab-access">
+      </label>
       <input type="hidden" name="class_id" value="{{$class.ID}}">
       <input type="hidden" name="owner_type" value="{{$owner}}">
       <label>Provisioner<select class="select select-bordered block" name="provisioner_id" required data-grant-target>
@@ -131,37 +134,42 @@
         <select class="select select-bordered block" name="dependency.{{$name}}" {{if $input.Required}}required{{end}}>
           <option value="">{{if $input.Required}}Choose a prerequisite{{else}}None (optional){{end}}</option>
           {{range $.TeamSets}}{{if and (not .Deleting) (not .Expired) (eq .Name $input.Class) (eq .Version $input.Version) (eq .OwnerType $requiredOwner) (eq .Limit 1)}}
-          <option value="{{.ID}}" {{if $input.SameProvisioner}}data-target="{{.ProvisionerID}}"{{end}}>Set #{{.ID}} · {{index $.TargetNames .ProvisionerID}}</option>
+          <option value="{{.ID}}" {{if $input.SameProvisioner}}data-target="{{.ProvisionerID}}"{{end}}>Set #{{.ID}} · {{if .SetName}}{{.SetName}} · {{end}} {{index $.TargetNames .ProvisionerID}}</option>
           {{end}}{{end}}
         </select>
       </label>
       {{end}}{{end}}
       {{if eq $class.Name "kubernetes-credentials"}}
       <label>Certificate expiry (UTC, required)<input class="input input-bordered block" type="datetime-local" name="expires_at" required></label>
-      <input type="hidden" name="limit" value="1">
       <p class="w-full">One per student. Allow at least 11 minutes for issuance. Only the student and MCM admins can download the key.</p>
       {{else}}
       <label>Expires at (UTC, optional)<input class="input input-bordered block" type="datetime-local" name="expires_at"></label>
       <p class="w-full">Grants are released at the earliest deadline for this set or its prerequisites. Leave blank for no additional deadline.</p>
-      {{if or (eq $class.Name "kubernetes-role") (eq $class.Name "kubernetes-rolebinding")}}
-      <input type="hidden" name="limit" value="1">
-      {{if eq $class.Name "kubernetes-role"}}
-      <label class="w-full">Role name and rules (JSON)
-        <textarea class="textarea textarea-bordered block font-mono w-full" rows="5" name="spec" required>{
+      {{end}}
+      <div class="w-full space-y-3" data-spec-editor="{{$class.ID}}">
+        <div class="flex flex-wrap gap-3 items-center">
+          <strong>{{if eq $class.Name "kubernetes-role"}}Role name and rules{{else}}Set specification{{end}}</strong>
+          <select aria-label="Specification editor" class="select select-sm select-bordered" hidden>
+            <option value="fields">Fields</option>
+            <option value="json" selected>JSON</option>
+            <option value="yaml">YAML</option>
+          </select>
+        </div>
+        <div data-fields class="space-y-3"></div>
+        <textarea class="textarea textarea-bordered font-mono w-full" aria-label="JSON or YAML specification"
+          rows="7" name="spec" placeholder="JSON or YAML object">{{if eq $class.Name "kubernetes-role"}}{
   "name": "pod-reader",
   "rules": [
     {"apiGroups":[""], "resources":["pods"], "verbs":["get","list","watch"]}
   ]
-}</textarea></label>
-      {{end}}
-      {{else}}
-      <label>Limit per owner<input class="input input-bordered block w-28" type="number" name="limit" value="1" min="1" required></label>
-      <label>Set spec (JSON, optional)<textarea class="textarea textarea-bordered block" name="spec" placeholder='{"prefix":"lab"}'></textarea></label>
-      {{end}}{{end}}
+}{{else}}{}{{end}}</textarea>
+        <p role="alert" class="text-error whitespace-pre-wrap"></p>
+      </div>
       <button class="btn">Create resource set</button>
     </form>
     </details>
     {{end}}{{end}}
+    {{template "spec_editor"}}
     <script>
       for (const target of document.querySelectorAll('select[data-grant-target]')) {
         const filterDependencies = () => {

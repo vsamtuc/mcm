@@ -110,14 +110,22 @@ func (s *ResourceStore) CreateResourceSet(ctx context.Context, rs resource.Resou
 		return resource.ResourceSet{}, err
 	}
 	defer tx.Rollback()
-	if _, err = lockedCourse(ctx, tx, rs.CourseID); err != nil {
+	created, err := insertSet(ctx, tx, rs)
+	if err != nil {
+		return resource.ResourceSet{}, err
+	}
+	return created, tx.Commit()
+}
+
+func insertSet(ctx context.Context, tx *sql.Tx, rs resource.ResourceSet) (resource.ResourceSet, error) {
+	if _, err := lockedCourse(ctx, tx, rs.CourseID); err != nil {
 		return resource.ResourceSet{}, err
 	}
 	// Only an existing, live set can be a prerequisite. Edges are never
 	// added to existing sets, so cycles cannot be constructed.
 	for _, id := range rs.Dependencies {
 		var target resource.ResourceSet
-		err = tx.QueryRowContext(ctx, "SELECT owner_type,spec,expires_at FROM resource_sets WHERE course_id=$1 AND id=$2 AND NOT deleting FOR SHARE", rs.CourseID, id).Scan(&target.OwnerType, &target.Spec, &target.ExpiresAt)
+		err := tx.QueryRowContext(ctx, "SELECT owner_type,spec,expires_at FROM resource_sets WHERE course_id=$1 AND id=$2 AND NOT deleting FOR SHARE", rs.CourseID, id).Scan(&target.OwnerType, &target.Spec, &target.ExpiresAt)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && !rs.OwnerType.CanUse(target.OwnerType) {
 			return resource.ResourceSet{}, resource.ErrDependency
 		}
@@ -132,14 +140,15 @@ func (s *ResourceStore) CreateResourceSet(ctx context.Context, rs resource.Resou
 	if rs.ExpiredAt(time.Now()) {
 		return resource.ResourceSet{}, resource.ErrExpired
 	}
-	err = tx.QueryRowContext(ctx, `
-        INSERT INTO resource_sets (course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at)
-        VALUES ($1, $2, $3, $4, $5, $6)
+	err := tx.QueryRowContext(ctx, `
+        INSERT INTO resource_sets (course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at,name)
+        VALUES ($1, $2, $3, $4, $5, $6,NULLIF($7,''))
+        ON CONFLICT (course_id,name) DO NOTHING
         RETURNING id, created_at, last_updated`,
-		rs.CourseID, rs.ResourceClassID, rs.OwnerType, rs.Spec, rs.ProvisionerID, rs.ExpiresAt,
+		rs.CourseID, rs.ResourceClassID, rs.OwnerType, rs.Spec, rs.ProvisionerID, rs.ExpiresAt, rs.Name,
 	).Scan(&rs.ID, &rs.CreatedAt, &rs.LastUpdated)
 	if errors.Is(err, sql.ErrNoRows) {
-		return resource.ResourceSet{}, resource.ErrNotFound
+		return resource.ResourceSet{}, resource.ErrSetName
 	}
 	if err != nil {
 		return resource.ResourceSet{}, err
@@ -149,16 +158,16 @@ func (s *ResourceStore) CreateResourceSet(ctx context.Context, rs resource.Resou
 			return resource.ResourceSet{}, err
 		}
 	}
-	return rs, tx.Commit()
+	return rs, nil
 }
 
 func (s *ResourceStore) GetResourceSet(ctx context.Context, id int64) (resource.ResourceSet, error) {
 	var rs resource.ResourceSet
 	err := s.db.QueryRowContext(ctx, `
-        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`
+        SELECT id, COALESCE(name,''), course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`
         FROM resource_sets
         WHERE id = $1`, id,
-	).Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.ExpiresAt, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies})
+	).Scan(&rs.ID, &rs.Name, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.ExpiresAt, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies})
 	if errors.Is(err, sql.ErrNoRows) {
 		return resource.ResourceSet{}, resource.ErrNotFound
 	}
@@ -167,7 +176,7 @@ func (s *ResourceStore) GetResourceSet(ctx context.Context, id int64) (resource.
 
 func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID int64) ([]resource.ResourceSet, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`,
+        SELECT id, COALESCE(name,''), course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`,
         (SELECT count(*) FROM resources r WHERE r.resource_set_id=resource_sets.id)
         FROM resource_sets
         WHERE course_id = $1
@@ -180,7 +189,7 @@ func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID i
 	var out []resource.ResourceSet
 	for rows.Next() {
 		var rs resource.ResourceSet
-		if err := rows.Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.ExpiresAt, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies}, &rs.AllocationCount); err != nil {
+		if err := rows.Scan(&rs.ID, &rs.Name, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.ExpiresAt, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies}, &rs.AllocationCount); err != nil {
 			return nil, err
 		}
 		out = append(out, rs)
@@ -190,7 +199,7 @@ func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID i
 
 func (s *ResourceStore) ListResourceSetsByClass(ctx context.Context, resourceClassID int64) ([]resource.ResourceSet, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`
+        SELECT id, COALESCE(name,''), course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`
         FROM resource_sets
         WHERE resource_class_id = $1
         ORDER BY id`, resourceClassID)
@@ -202,7 +211,7 @@ func (s *ResourceStore) ListResourceSetsByClass(ctx context.Context, resourceCla
 	var out []resource.ResourceSet
 	for rows.Next() {
 		var rs resource.ResourceSet
-		if err := rows.Scan(&rs.ID, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.ExpiresAt, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies}); err != nil {
+		if err := rows.Scan(&rs.ID, &rs.Name, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.ExpiresAt, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies}); err != nil {
 			return nil, err
 		}
 		out = append(out, rs)

@@ -6,10 +6,15 @@ import (
 	"io"
 	"os"
 
+	"github.com/vsamtuc/mcm/internal/document"
 	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
 func readSpec(path string) (json.RawMessage, error) {
+	return readDocument(path, document.SpecLimit)
+}
+
+func readDocument(path string, limit int64) (json.RawMessage, error) {
 	file := os.Stdin
 	if path != "-" {
 		var err error
@@ -19,14 +24,14 @@ func readSpec(path string) (json.RawMessage, error) {
 		}
 		defer file.Close()
 	}
-	raw, err := io.ReadAll(io.LimitReader(file, 65537))
+	raw, err := io.ReadAll(io.LimitReader(file, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > 65536 || !json.Valid(raw) {
-		return nil, errors.New("expected JSON up to 64 KiB")
+	if int64(len(raw)) > limit {
+		return nil, errors.New("document too large")
 	}
-	return raw, nil
+	return document.JSON(raw)
 }
 
 func (c *cli) provisioners(a []string) error {

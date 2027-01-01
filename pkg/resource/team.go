@@ -37,6 +37,7 @@ func (s ResourceSet) OwnerLimit() (int, error) {
 
 // TeamSet is the public projection of a set. Provider configuration stays private.
 type TeamSet struct {
+	SetName         string            `json:"set_name,omitempty"`
 	CourseInactive  bool              `json:"course_inactive,omitempty"`
 	ExpiresAt       *time.Time        `json:"expires_at,omitempty"`
 	Plan            *RemovalPlan      `json:"removal,omitempty"`

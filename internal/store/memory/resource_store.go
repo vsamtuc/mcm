@@ -99,6 +99,17 @@ func (s *ResourceStore) DeleteResourceClass(ctx context.Context, id int64) error
 func (s *ResourceStore) CreateResourceSet(ctx context.Context, rs resource.ResourceSet) (resource.ResourceSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.insertSet(rs)
+}
+
+func (s *ResourceStore) insertSet(rs resource.ResourceSet) (resource.ResourceSet, error) {
+	if rs.Name != "" {
+		for _, other := range s.sets {
+			if other.CourseID == rs.CourseID && other.Name == rs.Name {
+				return resource.ResourceSet{}, resource.ErrSetName
+			}
+		}
+	}
 	if _, ok := s.provisioners[rs.ProvisionerID]; !ok {
 		return resource.ResourceSet{}, resource.ErrNotFound
 	}

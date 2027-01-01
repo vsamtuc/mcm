@@ -1,0 +1,199 @@
+{{define "spec_editor"}}
+<script>
+(() => {
+  const schemas = new Map()
+  function element(parent, tag, classes, text) {
+    const node = document.createElement(tag)
+    node.className = classes
+    if (text !== undefined) node.textContent = text
+    parent.append(node)
+    return node
+  }
+
+  function button(parent, text, action) {
+    const control = element(parent, 'button', 'btn btn-sm btn-outline', text)
+    control.type = 'button'
+    control.onclick = action
+  }
+
+  function setup(editor) {
+    const id = editor.dataset.specEditor
+    const raw = editor.querySelector('textarea')
+    const form = raw.form
+    const mode = editor.querySelector('select')
+    const fields = editor.querySelector('[data-fields]')
+    const alert = editor.querySelector('[role=alert]')
+    let schema, data, current = 'json'
+
+    function resolve(node) {
+      if (!node.$ref) return node
+      const target = schema.$defs?.[node.$ref.split('/').pop()]
+      if (!target) throw Error('Unsupported schema reference. Use the text editor.')
+      return target
+    }
+
+    function initial(node) {
+      const field = resolve(node)
+      return field.default ?? ({object:{}, array:[], string:'', boolean:false, integer:0, number:0})[field.type]
+    }
+
+    function render(parent, container, key, definition, required, title) {
+      const field = resolve(definition)
+      const value = container[key]
+      const box = element(parent, 'div', 'space-y-1 min-w-0')
+      const label = element(box, 'label', 'block font-medium', title + (required ? ' *' : ''))
+      if (field.description) element(box, 'p', 'text-sm opacity-75', field.description)
+      const error = element(box, 'p', 'text-error text-sm')
+      if (value !== undefined && (value === null || (field.type === 'array' ? !Array.isArray(value) :
+          field.type === 'integer' ? !Number.isSafeInteger(value) :
+          typeof value !== field.type || Array.isArray(value)))) {
+        throw Error('Check the type of ' + title + ' in the text editor.')
+      }
+      if (field.type === 'object') {
+        const obj = container[key] ??= {}
+        for (const [name, child] of Object.entries(field.properties || {})) {
+          render(box, obj, name, child, field.required?.includes(name), name)
+        }
+        return
+      }
+      if (field.type === 'array') {
+        const list = value ?? []
+        const rows = element(box, 'div', 'space-y-2')
+        function refresh() {
+          rows.replaceChildren()
+          list.forEach((item, index) => {
+            const row = element(rows, 'div', 'rounded-box border p-3 space-y-2')
+            render(row, list, index, field.items, true, title + ' ' + (index + 1))
+            button(row, 'Remove ' + title + ' ' + (index + 1), () => {
+              list.splice(index, 1)
+              refresh()
+            })
+          })
+          error.textContent = list.length < (field.minItems || 0) ? 'Add at least ' + field.minItems + ' item(s).' : ''
+        }
+        refresh()
+        button(box, 'Add ' + title, () => {
+          container[key] = list
+          list.push(initial(field.items))
+          refresh()
+        })
+        return
+      }
+
+      const choices = field.enum || (field.type === 'boolean' ? [true, false] : null)
+      const input = element(label, choices ? 'select' : 'input',
+        'block w-full max-w-lg ' + (choices ? 'select select-bordered' : 'input input-bordered'))
+      if (choices) {
+        input.add(new Option('Choose…', ''))
+        choices.forEach(item => input.add(new Option(String(item), JSON.stringify(item))))
+        input.value = JSON.stringify(value ?? field.default) ?? ''
+      } else {
+        if (['integer','number'].includes(field.type)) {
+          input.type = 'number'
+          input.step = field.type === 'integer' ? '1' : 'any'
+        }
+        for (const [prop, attribute] of Object.entries({
+          minimum:'min', maximum:'max', minLength:'minlength', maxLength:'maxlength'
+        })) {
+          if (field[prop] !== undefined) input.setAttribute(attribute, field[prop])
+        }
+        input.value = value ?? field.default ?? ''
+      }
+      input.required = Boolean(required && (!Array.isArray(container) ||
+        field.minLength || (field.pattern && !new RegExp(field.pattern).test(''))))
+      function validate() {
+        const length = Array.from(input.value).length
+        const badLength = length && (length < field.minLength || length > field.maxLength)
+        const badPattern = length && field.pattern && !new RegExp(field.pattern).test(input.value)
+        input.setCustomValidity(badLength ? 'Check the length of ' + title :
+          badPattern ? 'Invalid value for ' + title : '')
+        error.textContent = input.validationMessage
+      }
+      input.oninput = () => {
+        if (!input.value && (choices || !Array.isArray(container))) delete container[key]
+        else container[key] = choices ? JSON.parse(input.value) :
+          input.type === 'number' ? input.valueAsNumber : input.value
+        validate()
+      }
+      validate()
+    }
+
+    async function change(next) {
+      alert.textContent = ''
+      const previous = current
+      mode.disabled = raw.readOnly = true
+      try {
+        let text = previous === 'fields' ? JSON.stringify(data) : raw.value.trim() || '{}'
+        if (previous !== 'fields' || next === 'yaml') {
+          const res = await fetch('/api/resource-spec/convert?format=' + next, {method:'POST', body:text})
+          if (!res.ok) throw Error((await res.json()).error)
+          text = await res.text()
+        }
+        if (next === 'fields') {
+          data = JSON.parse(text)
+          const fragment = document.createDocumentFragment()
+          const root = resolve(schema)
+          for (const [name, field] of Object.entries(root.properties)) {
+            render(fragment, data, name, field, root.required?.includes(name), name)
+          }
+          fields.replaceChildren(fragment)
+        } else {
+          raw.value = next === 'json' ? JSON.stringify(JSON.parse(text), null, 2) : text
+          fields.replaceChildren()
+        }
+        raw.hidden = next === 'fields'
+        current = next
+      } catch (err) {
+        alert.textContent = err.message
+      } finally {
+        mode.value = current
+        mode.disabled = raw.readOnly = false
+      }
+    }
+
+    mode.onchange = () => change(mode.value)
+    form.addEventListener('submit', async event => {
+      event.preventDefault()
+      if (mode.disabled) return
+      if (current === 'fields') {
+        const invalid = Array.from(fields.querySelectorAll('.text-error')).find(p => p.textContent)
+        if (invalid) {
+          invalid.scrollIntoView({block:'center'})
+          return
+        }
+        raw.value = JSON.stringify(data)
+      }
+      const submit = form.querySelector('button:not([type=button])')
+      submit.disabled = true
+      try {
+        const response = await fetch(form.action, {
+          method:'POST', body:new URLSearchParams(new FormData(form))
+        })
+        if (!response.ok) throw Error((await response.json()).error)
+        location.hash = 'resources'
+        location.reload()
+      } catch (err) {
+        alert.textContent = err.message
+        submit.disabled = false
+      }
+    })
+    async function start() {
+      if (!editor.closest('details').open || schema) return
+      try {
+        if (!schemas.has(id)) schemas.set(id, fetch('/api/resource-classes/' + id + '/schemas/set')
+          .then(res => { if (!res.ok) throw Error('Schema unavailable. Edit JSON or YAML below.'); return res.json() }))
+        schema = await schemas.get(id)
+        mode.hidden = false
+        await change('fields')
+      } catch (err) {
+        schemas.delete(id)
+        alert.textContent = err.message
+      }
+    }
+    editor.closest('details').addEventListener('toggle', start)
+    start()
+  }
+  document.querySelectorAll('[data-spec-editor]').forEach(setup)
+})()
+</script>
+{{end}}

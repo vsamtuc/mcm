@@ -91,6 +91,10 @@ func (s *Store) GetCourse(ctx context.Context, id int64) (course.Course, error) 
 }
 
 func (s *Store) CreateCourse(ctx context.Context, input course.CreateCourseInput) (course.Course, error) {
+	return s.ImportCourse(ctx, input, true, nil)
+}
+
+func (s *Store) ImportCourse(ctx context.Context, input course.CreateCourseInput, active bool, sets []resource.ResourceSet) (course.Course, error) {
 	if err := course.ValidateCreate(input); err != nil {
 		return course.Course{}, err
 	}
@@ -102,8 +106,13 @@ func (s *Store) CreateCourse(ctx context.Context, input course.CreateCourseInput
 	defer func() { _ = tx.Rollback() }()
 
 	var createdID int64
-	err = tx.QueryRowContext(ctx, `INSERT INTO courses (code,title,term,add_drop_deadline,max_team_size,team_lock_date,min_team_size,team_formation_policy)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, input.Code, input.Title, input.Term, input.AddDropDeadline, input.TeamSize(), input.TeamLockDate, input.Minimum(), input.Policy()).Scan(&createdID)
+	err = tx.QueryRowContext(ctx, `
+        INSERT INTO courses (code, title, term, add_drop_deadline, max_team_size,
+                             team_lock_date, min_team_size, team_formation_policy, active)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+		input.Code, input.Title, input.Term, input.AddDropDeadline, input.TeamSize(),
+		input.TeamLockDate, input.Minimum(), input.Policy(), active,
+	).Scan(&createdID)
 	if err != nil {
 		return course.Course{}, mapPgError(err)
 	}
@@ -114,10 +123,14 @@ func (s *Store) CreateCourse(ctx context.Context, input course.CreateCourseInput
 		}
 	}
 
+	if err = store.InsertSets(createdID, sets, func(rs resource.ResourceSet) (resource.ResourceSet, error) {
+		return insertSet(ctx, tx, rs)
+	}); err != nil {
+		return course.Course{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return course.Course{}, err
 	}
-
 	return s.GetCourse(ctx, createdID)
 }
 

@@ -83,7 +83,7 @@ func exerciseDependencies(t *testing.T, st interface {
 		if owner == member {
 			pid = 1
 		}
-		set, err := svc.CreateResourceSet(admin, cid, 1, pid, owner, map[string]any{"limit": limit, "credential": true}, deps, nil)
+		set, err := svc.CreateResourceSet(admin, cid, "", 1, pid, owner, map[string]any{"limit": limit, "credential": true}, deps, nil)
 		check(err)
 		return set.ID
 	}
@@ -91,14 +91,14 @@ func exerciseDependencies(t *testing.T, st interface {
 	ns := makeSet(shared, 1, nil)
 	multi := makeSet(shared, 2, nil)
 	for _, bad := range []resource.Bindings{{"bad": ns}, {"namespace": account}, {"namespace": multi}, {"account": ns}, {"namespace": 9999}} {
-		if _, err := svc.CreateResourceSet(admin, cid, 1, 0, member, nil, bad, nil); err == nil {
+		if _, err := svc.CreateResourceSet(admin, cid, "", 1, 0, member, nil, bad, nil); err == nil {
 			t.Fatal("invalid binding", bad)
 		}
 	}
-	if _, err = svc.CreateResourceSet(admin, newCourse("OTHER"), 1, 0, member, nil, resource.Bindings{"account": account}, nil); !errors.Is(err, resource.ErrDependency) {
+	if _, err = svc.CreateResourceSet(admin, newCourse("OTHER"), "", 1, 0, member, nil, resource.Bindings{"account": account}, nil); !errors.Is(err, resource.ErrDependency) {
 		t.Fatal(err)
 	}
-	if _, err = svc.CreateResourceSet(admin, cid, 1, 0, shared, nil, resource.Bindings{"account": account}, nil); !errors.Is(err, resource.ErrDependency) {
+	if _, err = svc.CreateResourceSet(admin, cid, "", 1, 0, shared, nil, resource.Bindings{"account": account}, nil); !errors.Is(err, resource.ErrDependency) {
 		t.Fatal(err)
 	}
 	pod := makeSet(member, 1, resource.Bindings{"account": account, "namespace": ns})
@@ -163,10 +163,10 @@ func exerciseDependencies(t *testing.T, st interface {
 	{
 		// Advance only the expiration scan so both stores exercise the exact boundary.
 		end := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
-		timed, err := svc.CreateResourceSet(admin, cid, 1, 0, personal, nil, nil, &end)
+		timed, err := svc.CreateResourceSet(admin, cid, "", 1, 0, personal, nil, nil, &end)
 		check(err)
 		later := end.Add(time.Hour)
-		child, err := svc.CreateResourceSet(admin, cid, 1, 1, member, nil, resource.Bindings{"account": timed.ID, "namespace": ns}, &later)
+		child, err := svc.CreateResourceSet(admin, cid, "", 1, 1, member, nil, resource.Bindings{"account": timed.ID, "namespace": ns}, &later)
 		check(err)
 		saved, err := st.GetResourceSet(ctx, child.ID)
 		check(err)
@@ -316,7 +316,7 @@ func exerciseDependencies(t *testing.T, st interface {
 	// must include all owners and reject stale confirmations atomically.
 	other := newCourse("ISOLATED")
 	check(svc.SetMyEnrollment(bob, other, true))
-	isolated, err := svc.CreateResourceSet(admin, other, 1, 0, personal, nil, nil, nil)
+	isolated, err := svc.CreateResourceSet(admin, other, "", 1, 0, personal, nil, nil, nil)
 	check(err)
 	untouched, err := svc.AcquireGrant(bob, other, isolated.ID)
 	check(err)
@@ -409,7 +409,7 @@ func exerciseDependencies(t *testing.T, st interface {
 		})
 		check(err)
 		create := func() int64 {
-			set, err := svc.CreateResourceSet(admin, cid, 2, target.ID, member, map[string]any{"limit": 3}, nil, nil)
+			set, err := svc.CreateResourceSet(admin, cid, "", 2, target.ID, member, map[string]any{"limit": 3}, nil, nil)
 			check(err)
 			return set.ID
 		}

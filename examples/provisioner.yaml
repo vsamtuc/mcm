@@ -1,0 +1,7 @@
+apiVersion: mcm/v1alpha1
+kind: Provisioner
+spec:
+  name: lab-demo
+  type: demo
+  config:
+    unhealthy: false

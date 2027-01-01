@@ -293,3 +293,92 @@ func TestVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestCLI(t *testing.T) {
+	st := memory.New()
+	registry, err := driver.New(driver.Demo{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Provisioners.Close()
+	if err = registry.Sync(t.Context(), st); err != nil {
+		t.Fatal(err)
+	}
+	svc := service.NewWithDrivers(st, nil, registry).WithSecrets(&secret.Fake{})
+	mux, err := api.NewMux(nil, svc, api.AuthConfig{DevMode: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(devel.New(devel.Config{}).Wrap(mux))
+	defer server.Close()
+	t.Setenv("MCM_URL", server.URL)
+	t.Setenv("MCM_TOKEN", "")
+	path := t.TempDir() + "/manifest.yaml"
+	write := func(data string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call := func(role, command string, success bool) string {
+		t.Helper()
+		t.Setenv("MCM_DEV_USER", "sub="+role+"&username="+role+"&roles="+role)
+		var out bytes.Buffer
+		err := run(t.Context(), strings.Fields(command), &out, io.Discard)
+		if (err == nil) != success {
+			t.Fatalf("%s %s: %v %s", role, command, err, out.String())
+		}
+		return out.String()
+	}
+	write(`apiVersion: mcm/v1alpha1
+kind: Provisioner
+spec:
+  name: remote
+  type: kubernetes
+  config:
+    server: https://example.com
+    token: confidential
+`)
+	call("professor", "import "+path, false)
+	call("admin", "import "+path, true)
+	call("professor", "provisioner export remote", false)
+	export := call("admin", "provisioner export remote", true)
+	if strings.Contains(export, "confidential") || !strings.Contains(export, "https://example.com") {
+		t.Fatal("unexpected provisioner export")
+	}
+	write(`apiVersion: mcm/v1alpha1
+kind: Course
+spec:
+  code: CS1
+  title: Systems
+  term: Spring
+  add_drop_deadline: 2035-02-01T10:00:00Z
+  resource_sets:
+    lab:
+      class: demo
+      version: v1
+      owner_type: Team
+`)
+	call("professor", "import "+path, true)
+	call("professor", "import "+path, false)
+	yaml := call("professor", "course export CS1", true)
+	if !strings.Contains(yaml, "lab:") {
+		t.Fatal(yaml)
+	}
+	js := call("professor", "--json course export 1", true)
+	if !json.Valid([]byte(js)) {
+		t.Fatal(js)
+	}
+	write(strings.Replace(js, "CS1", "CS2", 1))
+	call("professor", "import "+path, true)
+	write("prefix: lab\nlimit: 1")
+	call("professor", "resource create-set 2 1 --name extra --spec "+path, true)
+	call("admin", "import ../../examples/provisioner.yaml", true)
+	call("professor", "import ../../examples/course.yaml", true)
+	example := call("professor", "course export LAB2030", true)
+	if !strings.Contains(example, "account: login") || !strings.Contains(example, "namespace: shared") {
+		t.Fatalf("missing dependencies in %s", example)
+	}
+	write(strings.Replace(example, "LAB2030", "LAB2031", 1))
+	call("professor", "import "+path, true)
+}

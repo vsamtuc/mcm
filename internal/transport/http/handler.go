@@ -158,6 +158,9 @@ func NewMux(schemaReady func() bool, appSvc application.Service, authCfg AuthCon
 	registerTeamRoutes(mux, uiCourses)
 	registerResourceRoutes(mux, uiCourses)
 	registerProvisionerRoutes(mux, uiCourses)
+	if err := registerManifestRoutes(mux, uiCourses); err != nil {
+		return nil, err
+	}
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case LoginPath, LogoutPath, CallbackPath, "/readyz", "/livez", "/api/version":
@@ -679,7 +682,7 @@ func handleCourseError(w http.ResponseWriter, err error) {
 		writeJSON(w, http.StatusOK, nil)
 	case errors.Is(err, resource.ErrSecretsUnavailable):
 		writeError(w, 503, err.Error())
-	case teamConflict(err), errors.Is(err, course.ErrEnrollmentClosed), errors.Is(err, course.ErrDuplicateCode):
+	case errors.Is(err, resource.ErrSetName), teamConflict(err), errors.Is(err, course.ErrEnrollmentClosed), errors.Is(err, course.ErrDuplicateCode):
 		writeError(w, http.StatusConflict, err.Error())
 	case errors.Is(err, resource.ErrNotFound), errors.Is(err, course.ErrTeamMissing), errors.Is(err, course.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())

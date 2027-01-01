@@ -31,6 +31,12 @@ func number(s string) bool {
 }
 
 func (c *cli) command(a []string) error {
+	if len(a) == 2 && a[0] == "import" {
+		return c.importManifest(a[1])
+	}
+	if len(a) == 3 && (a[0] == "course" || a[0] == "provisioner") && a[1] == "export" {
+		return c.exportManifest(a[0], a[2])
+	}
 	switch a[0] {
 	case "provisioner":
 		return c.provisioners(a[1:])
@@ -132,6 +138,8 @@ func (c *cli) command(a []string) error {
 					return errors.New("expected value for option")
 				}
 				switch args[0] {
+				case "--name":
+					body["name"] = args[1]
 				case "--owner":
 					switch args[1] {
 					case "student", "Student":
@@ -173,7 +181,7 @@ func (c *cli) command(a []string) error {
 					}
 					body["provisioner_id"], _ = strconv.ParseInt(args[1], 10, 64)
 				default:
-					return errors.New("expected --expires-at, --owner, --depends, --limit, --spec or --provisioner")
+					return errors.New("expected --name, --expires-at, --owner, --depends, --limit, --spec or --provisioner")
 				}
 			}
 			return c.request("POST", path, body, &resourceSetID{})
@@ -437,7 +445,7 @@ func (c *cli) print(value any) error {
 			}
 		}
 	case *[]resource.TeamSet:
-		fmt.Fprintln(w, "SET ID\tCLASS\tVERSION\tOWNER\tPROVISIONER\tLIMIT\tGRANTS\tSTATE\tEXPIRES\tDEPENDENCIES\tCASCADE")
+		fmt.Fprintln(w, "SET ID\tNAME\tCLASS\tVERSION\tOWNER\tPROVISIONER\tLIMIT\tGRANTS\tSTATE\tEXPIRES\tDEPENDENCIES\tCASCADE")
 		for _, item := range *v {
 			count := "-"
 			if item.AllocationCount != nil {
@@ -461,7 +469,9 @@ func (c *cli) print(value any) error {
 			if item.Plan != nil && len(item.Plan.IDs) > 1 {
 				cascade = fmt.Sprintf("sets %v (%d grants)", item.Plan.IDs, item.Plan.Count)
 			}
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n", item.ID, clean(item.Name), clean(item.Version), item.OwnerType, item.ProvisionerID, item.Limit, count, state, expires, formatBindings(item.Dependencies), cascade)
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n",
+				item.ID, clean(item.SetName), clean(item.Name), clean(item.Version), item.OwnerType,
+				item.ProvisionerID, item.Limit, count, state, expires, formatBindings(item.Dependencies), cascade)
 		}
 	case *course.Team:
 		printTeams(w, []course.Team{*v})

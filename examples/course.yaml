@@ -1,0 +1,32 @@
+apiVersion: mcm/v1alpha1
+kind: Course
+spec:
+  code: LAB2030
+  title: Systems lab
+  term: Spring 2030
+  add_drop_deadline: 2030-02-01T18:00:00Z
+  team_formation_policy: student
+  min_team_size: 1
+  max_team_size: 4
+  default_provisioners:
+    demo: "Null"
+  resource_sets:
+    workspace:
+      class: demo
+      version: v1
+      owner_type: StudentInTeam
+      dependencies:
+        account: login
+        namespace: shared
+      spec:
+        prefix: workspace
+    login:
+      class: demo
+      version: v1
+      owner_type: Student
+      spec:
+        limit: 1
+    shared:
+      class: demo
+      version: v1
+      owner_type: Team

@@ -75,6 +75,10 @@ func (s *Store) GetCourse(ctx context.Context, id int64) (course.Course, error) 
 }
 
 func (s *Store) CreateCourse(ctx context.Context, input course.CreateCourseInput) (course.Course, error) {
+	return s.ImportCourse(ctx, input, true, nil)
+}
+
+func (s *Store) ImportCourse(ctx context.Context, input course.CreateCourseInput, active bool, sets []resource.ResourceSet) (course.Course, error) {
 	if err := course.ValidateCreate(input); err != nil {
 		return course.Course{}, err
 	}
@@ -93,11 +97,22 @@ func (s *Store) CreateCourse(ctx context.Context, input course.CreateCourseInput
 		Code:   input.Code,
 		Title:  input.Title,
 		Term:   input.Term,
-		Active: true, AddDropDeadline: input.AddDropDeadline,
+		Active: active, AddDropDeadline: input.AddDropDeadline,
 		MinTeamSize: input.Minimum(), TeamPolicy: input.Policy(), MaxTeamSize: input.TeamSize(), TeamLockDate: input.TeamLockDate,
 		Instructors: append([]course.Instructor(nil), input.Instructors...),
 		CreatedAt:   now,
 		UpdatedAt:   now,
+	}
+	r := s.resources
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	first := r.nextSetID
+	if err := store.InsertSets(id, sets, r.insertSet); err != nil {
+		for i := first; i < r.nextSetID; i++ {
+			delete(r.sets, i)
+		}
+		r.nextSetID = first
+		return course.Course{}, err
 	}
 	s.courses[id] = c
 	return c, nil

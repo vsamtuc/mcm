@@ -7,6 +7,7 @@ import (
 )
 
 var (
+	ErrSetName       = errors.New("resource set name already exists in this course")
 	ErrDependency    = errors.New("invalid resource set dependency")
 	ErrPrerequisite  = errors.New("an active prerequisite grant is required")
 	ErrAmbiguous     = errors.New("prerequisite sets must have a limit of one per owner")

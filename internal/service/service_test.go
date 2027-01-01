@@ -170,6 +170,9 @@ func (s *stubStore) GetCourse(ctx context.Context, id int64) (course.Course, err
 	return course.Course{}, course.ErrNotFound
 }
 
+func (*stubStore) ImportCourse(context.Context, course.CreateCourseInput, bool, []resource.ResourceSet) (course.Course, error) {
+	panic("unexpected")
+}
 func (s *stubStore) CreateCourse(ctx context.Context, input course.CreateCourseInput) (course.Course, error) {
 	s.createCalled = true
 	return course.Course{ID: 1, Code: input.Code, Title: input.Title, Term: input.Term}, nil
@@ -364,11 +367,11 @@ func TestResourceOwnerScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	personal, err := svc.CreateResourceSet(ctx, c.ID, class.ID, 0, resource.OwnerTypeStudent, nil, nil, nil)
+	personal, err := svc.CreateResourceSet(ctx, c.ID, "", class.ID, 0, resource.OwnerTypeStudent, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	shared, err := svc.CreateResourceSet(ctx, c.ID, class.ID, 0, resource.OwnerTypeTeam, nil, nil, nil)
+	shared, err := svc.CreateResourceSet(ctx, c.ID, "", class.ID, 0, resource.OwnerTypeTeam, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +501,7 @@ func TestDriverFailureRetainsOwnership(t *testing.T) {
 	if _, err = svc.ChangeTeam(alice, c.ID, course.TeamChange{Action: "ready", TeamID: team.ID}); err != nil {
 		t.Fatal(err)
 	}
-	set, err := svc.CreateResourceSet(ctx, c.ID, 1, 0, resource.OwnerTypeTeam, nil, nil, nil)
+	set, err := svc.CreateResourceSet(ctx, c.ID, "", 1, 0, resource.OwnerTypeTeam, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

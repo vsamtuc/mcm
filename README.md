@@ -28,6 +28,18 @@ use the Go module version when available. For builds outside a Git checkout,
 supply `VERSION` to Make or pass `--build-arg VERSION=...` to Docker.
 Builds without version information report `devel`.
 
+## Reusable course definitions
+
+Start with the [example course](examples/course.yaml) or export an existing
+course to YAML with `mcmctl course export CODE > course.yaml`. Edit the code,
+term and deadlines, then run `mcmctl import course.yaml`. See the
+[manifest guide](cmd/mcmctl/README.md#manifests) for JSON, dependencies,
+permissions and separate provisioner definitions.
+
+When creating a resource set on the course page, switch between Fields,
+JSON and YAML. The editor uses the driver's set schema. Resource set names
+are optional and can be used in manifests to reference prerequisites.
+
 ## Command line
 
 Build the [mcmctl CLI](cmd/mcmctl/README.md) with `make cli`. To connect to
@@ -334,7 +346,7 @@ historical schema fixture from commit `d5c9da7`.
 ## Database migrations
 
 Outside development mode, MCM requires `DATABASE_URL` and a clean schema at
-**version 11**. The application checks this on startup. Run migrations
+**version 12**. The application checks this on startup. Run migrations
 separately using the [Kubernetes job](deploy/kustomize/README.md) or an
 installed golang-migrate CLI against the intended database.
 
@@ -379,6 +391,8 @@ at ID 1 and no demo sets using Null.
 Migration 0008 adds membership ownership and named set and grant bindings.
 Existing grants have no dependencies. Before downgrading, remove dependent
 sets and release student and membership demo grants.
+
+Migration 0012 adds optional resource set names unique within each course.
 
 Migration 0011 adds a Transit-encrypted certificate cache keyed by set and student.
 Downgrading drops the cache. Remove certificate sets before downgrading so the old API does not inherit unsupported grants.

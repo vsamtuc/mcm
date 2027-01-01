@@ -25,15 +25,15 @@ type Role struct{}
 type RoleBinding struct{}
 
 type policyRule struct {
-	APIGroups     []string `json:"apiGroups" jsonschema:"minItems=1"`
-	Resources     []string `json:"resources" jsonschema:"minItems=1"`
-	Verbs         []string `json:"verbs" jsonschema:"minItems=1"`
-	ResourceNames []string `json:"resourceNames,omitempty"`
+	APIGroups     []string `json:"apiGroups" jsonschema:"minItems=1,description=Leave an entry empty for the core API group"`
+	Resources     []string `json:"resources" jsonschema:"minItems=1,pattern=.*\\S.*,description=Resource kinds such as pods"`
+	Verbs         []string `json:"verbs" jsonschema:"minItems=1,pattern=.*\\S.*,description=Allowed operations such as get and list"`
+	ResourceNames []string `json:"resourceNames,omitempty" jsonschema:"pattern=.*\\S.*,description=Optionally restrict access to named resources"`
 }
 
 type roleSet struct {
 	Limit int          `json:"limit,omitempty" jsonschema:"minimum=1,maximum=1,default=1"`
-	Name  string       `json:"name" jsonschema:"maxLength=63,pattern=^[a-z]([a-z0-9-]*[a-z0-9])?$"`
+	Name  string       `json:"name" jsonschema:"description=Lowercase role name starting with a letter,maxLength=63,pattern=^[a-z]([a-z0-9-]*[a-z0-9])?$"`
 	Rules []policyRule `json:"rules" jsonschema:"minItems=1"`
 }
 

@@ -4,6 +4,64 @@ Run `make cli` from the repository root to build `bin/mcmctl`. To install
 on your Go binary path instead, run `go install ./cmd/mcmctl`. The examples
 below assume `mcmctl` is on your PATH.
 
+## Manifests
+
+After signing in as an instructor or administrator, try the
+[example course](../../examples/course.yaml) from the repository root.
+Choose a unique course code and update all dates before reusing an export.
+
+```sh
+mcmctl import examples/course.yaml
+mcmctl course export LAB2030 > course.yaml
+mcmctl --json course export LAB2030 > course.json
+# After editing course.yaml
+mcmctl import - < course.yaml
+```
+
+Import creates a new course and its resource sets in a single transaction.
+There is no overwrite. Use a course ID or code to export a managed course.
+The export includes course settings, instructor usernames and set definitions.
+Students, teams, grants, credentials and sets being removed are excluded.
+The importing professor becomes a primary instructor. An optional
+`instructors` mapping assigns existing professor usernames to `primary` or
+`assistant`. Set `active: false` to prepare a course before opening it.
+
+Each key under `resource_sets` is a unique name of up to 63 lowercase ASCII
+letters, digits and hyphens, beginning with a letter and ending with a letter
+or digit. Use `--name lab-access` with `resource create-set` to specify one.
+For unnamed sets, export generates a name such as `set-14`.
+Each definition specifies `class`, `version` and `owner_type` (Student, Team
+or StudentInTeam). The optional `spec` holds the driver configuration including
+`limit`. Use RFC3339 timestamps for `expires_at` and other dates.
+
+Each dependency maps a driver input to another set name in the same manifest.
+Forward references work. Cycles, missing targets and incompatible dependencies
+fail the import. Creating a course leaves acquisition to a separate action.
+
+An explicit `provisioner` name overrides the entry for that class in
+`default_provisioners`. The fallback is the built-in `"Null"` provisioner.
+Quote this name in YAML because an unquoted Null is a null value.
+Export includes the resolved name on each set.
+
+Admins can separately manage [provisioner manifests](../../examples/provisioner.yaml).
+
+```sh
+mcmctl import examples/provisioner.yaml
+mcmctl provisioner export lab-demo > provisioner.yaml
+```
+
+A provisioner export accepts a name or ID. The built-in Null target already
+exists on every installation. Remote Kubernetes exports omit the token.
+Supply a fresh `spec.config.token` securely before importing a remote target.
+Keep sensitive inputs out of version control.
+
+The API accepts one JSON or YAML object up to 1 MiB at `POST /api/manifests`.
+Use `GET /api/manifests/courses/{ref}` or `GET /api/manifests/provisioners/{ref}`
+for JSON exports. The generated JSON Schemas are available at
+`GET /api/manifests/schemas/Course` and `GET /api/manifests/schemas/Provisioner`.
+The driver separately validates each configuration. Use string keys and avoid
+YAML aliases, merge keys, duplicate keys and multi-document streams.
+
 ## Sign in
 
 For local Minikube, check the [Keycloak setup](../../deploy/kustomize/README.md#cli-login)
@@ -172,7 +230,7 @@ mcmctl provisioner health 2
 mcmctl provisioner remove 2 --yes
 ```
 
-Use `--spec FILE` or `--spec -` on update to replace the JSON configuration.
+Use `--spec FILE` or `--spec -` on update to replace the JSON or YAML configuration.
 A provisioner must be unused before removal. Null (ID 0) is read-only.
 
 Course managers can offer a simulated resource to each finalized team.
@@ -198,7 +256,7 @@ prerequisite deadline also applies, even when you omit this option.
 visible while MCM releases their grants in dependency order.
 
 Omit `--provisioner` to select Null. Omit `--limit` for one allocation per team. Each set has its own limit.
-Use `--spec -` to read JSON from standard input. The demo flag `deferred`
+Use `--spec -` to read JSON or YAML from standard input. The demo flag `deferred`
 requests a second step for apply and delete. The schema command also
 accepts `resource` and `status`. Use `team get` to check progress after
 acquisition and release. A grant holds capacity until deletion completes.
@@ -404,7 +462,7 @@ Those permissions can affect the whole cluster. Use a dedicated teaching
 cluster or admission controls to enforce isolation. The health check calls
 `GET /version` and verifies connectivity. It does not verify authorization
 for namespace operations. Rotate expiring tokens with a complete replacement
-spec at the same server. Use `--spec -` to read JSON from standard input.
+spec at the same server. Use `--spec -` to read JSON or YAML from standard input.
 
 ```sh
 mcmctl provisioner create kubernetes teaching --spec /secure/cluster.json
