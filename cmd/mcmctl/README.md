@@ -4,6 +4,40 @@ Run `make cli` from the repository root to build `bin/mcmctl`. To install
 on your Go binary path instead, run `go install ./cmd/mcmctl`. The examples
 below assume `mcmctl` is on your PATH.
 
+## Bash completion
+
+Enable completion for the current Bash session with
+
+```bash
+source <(mcmctl completion bash)
+```
+
+For a local build outside your PATH, run this from the repository root
+after `make cli`. It enables completion for `bin/mcmctl`, `./bin/mcmctl`
+and the absolute path to the local binary.
+
+```bash
+source <(bin/mcmctl completion bash)
+```
+
+Try typing `mcmctl resource cr` and pressing Tab. For a list of supported
+owner types, type `mcmctl resource create-set 1 2 --owner ` and press Tab
+twice. File paths complete after `import` and `--spec`.
+
+To load completion in future sessions, add the source line above to
+`~/.bashrc` after setting your PATH. Alternatively, if you use the
+`bash-completion` package, install a copy of the script and regenerate it
+after upgrading the CLI.
+
+```bash
+dir="${XDG_DATA_HOME:-$HOME/.local/share}/bash-completion/completions"
+mkdir -p "$dir"
+mcmctl completion bash > "$dir/mcmctl"
+```
+
+The script uses Bash builtins. It works offline and leaves server-specific
+values such as IDs and usernames for you to enter.
+
 ## Manifests
 
 After signing in as an instructor or administrator, try the

@@ -23,6 +23,7 @@ import (
 
 const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
 
+  completion bash                              Print the Bash completion script
   login [--device] [--issuer URL] [--client-id mcm]
       Use --device to sign in on another device. Set MCM_ISSUER or --issuer.
   token                                        Print the saved session's access token, refreshing if needed
@@ -131,6 +132,9 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 	if len(args) == 0 || args[0] == "help" || args[len(args)-1] == "--help" || args[len(args)-1] == "-h" {
 		flags.Usage()
 		return nil
+	}
+	if args[0] == "completion" {
+		return completion(out, args[1:])
 	}
 	c.base = strings.TrimRight(c.base, "/")
 	if c.base != "" {
