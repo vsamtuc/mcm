@@ -126,7 +126,7 @@ The terminal reports success after MCM accepts the access token. Use
 `login --issuer URL --client-id NAME` for a custom realm and client.
 The client ID must match the one configured on the API.
 
-The CLI saves one session in the user configuration directory
+Without named contexts, the CLI saves one session in the user configuration directory
 (`~/.config/mcmctl/session.json` on Linux by default). This file contains
 access and refresh tokens in plaintext with owner-only permissions on Unix.
 Keep it private. The CLI refreshes expired tokens and refuses to send a
@@ -151,6 +151,86 @@ hostname must resolve on the device used to approve the login.
 Both login modes save the same kind of session. An unsuccessful login
 leaves the previous saved session intact. Unset `MCM_TOKEN` and
 `MCM_DEV_USER` when using a saved session.
+
+## Named contexts and offline login
+
+A context selects one server and one local credential. Anyone can opt in to
+persistent login with `--offline`, with or without a context. The first login
+still requires browser approval. Add `--device` over SSH so you can approve
+from another machine.
+
+To try named contexts, start with [examples/mcmctl.yaml](../../examples/mcmctl.yaml).
+From the repository root, copy it once and edit the example production URLs
+before using `prod`. Review the API, issuer and CA before trusting a config.
+
+```sh
+mkdir -p ~/.mcm
+chmod 700 ~/.mcm
+test -e ~/.mcm/config.yaml || install -m 600 examples/mcmctl.yaml ~/.mcm/config.yaml
+unset MCM_URL MCM_ISSUER MCM_TOKEN MCM_DEV_USER
+bin/mcmctl config get-contexts
+bin/mcmctl login --context local --offline --device
+bin/mcmctl --context local dashboard
+```
+
+For another server or identity, add entries to `~/.mcm/config.yaml`. Set
+`server` to the MCM API base URL, `issuer` to the Keycloak realm URL and
+`client-id` to the public client ID. Use HTTPS outside local development.
+An optional `certificate-authority` on a server adds a PEM CA bundle to
+system trust for that context's API and issuer. Relative paths start at
+the config directory.
+
+User names are local credential labels. The account you choose in Keycloak
+determines your identity and privileges. Check `dashboard` after login.
+Use a separate user label for each server and account. Names start with
+an ASCII letter or digit and may also contain dots, underscores and hyphens.
+
+```sh
+mcmctl login --context prod
+mcmctl config use-context local
+mcmctl course list
+mcmctl --context prod course list
+mcmctl --json config get-contexts
+mcmctl logout --context prod
+```
+
+`use-context` rewrites the YAML file and sets the default for future commands.
+The global `--context NAME` applies to one invocation. Login and logout also
+accept it after the command name. Neither changes the default. Contexts
+sharing a user share login, refresh and logout.
+
+### Storage, expiry and recovery
+
+- The CLI stores plaintext tokens under `~/.mcm/credentials/<user>.json`.
+  Keep directories at mode 0700 and files at 0600 on Unix. Protect these
+  files like private keys. With Remote SSH, credentials reside on the host
+  running the CLI. Only use persistent access on a trusted host.
+- The CLI binds credentials to the API URL, issuer and client ID. Log out
+  before changing these fields or use a new credential label. A failed
+  login leaves the old credential in place. Concurrent commands lock each
+  credential during refresh and atomically save rotated tokens.
+- Offline access survives browser logout. Keycloak can still revoke access
+  or expire it under the realm's offline session limits. Repeat
+  `mcmctl login --offline` if needed. Ordinary login uses a regular session.
+- Run `mcmctl logout` before retiring or replacing an offline credential.
+  It removes the local file and requests revocation from Keycloak. If the
+  host is lost or revocation fails, revoke access in the Keycloak account
+  console. Already issued access tokens can remain valid until expiry.
+
+### Existing sessions and overrides
+
+Without a config file, the single-session workflow above continues to work.
+Creating the file leaves the old session untouched and switches to named
+credentials. Log out before switching if you want to retire the old session.
+Sign in once per new user. Moving the config aside restores single-session
+mode. No tokens are copied automatically.
+
+- A conflicting `MCM_URL` or `--url` fails for a named context. Login also
+  checks `MCM_ISSUER` or `--issuer` and `--client-id`. Flags take precedence
+  over their environment defaults.
+- `MCM_TOKEN` and `MCM_DEV_USER` bypass saved contexts. Supply `MCM_URL` or
+  `--url` explicitly. Unset both credentials for login, logout, token or an
+  explicit context. Configuration commands operate locally.
 
 ## Supply an access token to another command
 

@@ -106,7 +106,13 @@ func TestSession(t *testing.T) {
 		t.Fatal("token missing")
 	}
 	s.Token.Expiry = time.Now().Add(-time.Hour)
-	if err = s.save(); err != nil {
+	unlock, err := c.lockSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = c.save(s)
+	unlock()
+	if err != nil {
 		t.Fatal(err)
 	}
 	path, err := sessionFile()

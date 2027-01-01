@@ -65,6 +65,8 @@ Open the printed link on the same machine. For a headless client, use
 and approve on a device with access to that realm. See the [token guide](cmd/mcmctl/README.md#supply-an-access-token-to-another-command)
 for passing credentials to scripts. On an existing realm, complete the
 [CLI setup](deploy/kustomize/README.md#cli-login) once before login.
+For multiple accounts or persistent access, see
+[named contexts and offline login](cmd/mcmctl/README.md#named-contexts-and-offline-login).
 Run `bin/mcmctl help` for all commands.
 
 ## Local development

@@ -20,7 +20,10 @@ Browser, mcmctl or other API client
   return JSON. Both call the same [application interface](pkg/application/service.go).
 - [mcmctl](cmd/mcmctl) uses the JSON API. It signs in through Keycloak
   using the authorization code or device authorization flow with PKCE.
-  Both use the same local session. Scripts can supply a bearer token. The
+  Both support opt-in Keycloak offline access. Named contexts select a
+  server and local credential. The CLI locks each credential during refresh
+  and keeps tokens separate from the context configuration. Without a
+  configuration it retains the single session. Scripts can supply a bearer token. The
   server resolves the caller and enforces the same permissions for both
   clients. When adding a user workflow, expose the service operation in
   the API, UI and CLI and test the commands against the HTTP handlers.

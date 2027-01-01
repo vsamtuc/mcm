@@ -21,13 +21,16 @@ import (
 	"github.com/vsamtuc/mcm/pkg/course"
 )
 
-const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
+const usage = `Usage: mcmctl [--url URL] [--context NAME] [--json] COMMAND
 
   completion bash                              Print the Bash completion script
-  login [--device] [--issuer URL] [--client-id mcm]
+  config get-contexts                          List contexts in ~/.mcm/config.yaml
+  config use-context NAME                      Select the default context
+  login [--context NAME] [--offline] [--device] [--issuer URL] [--client-id mcm]
+      Use --offline to request persistent Keycloak access.
       Use --device to sign in on another device. Set MCM_ISSUER or --issuer.
   token                                        Print the saved session's access token, refreshing if needed
-  logout                                       Remove the saved session
+  logout [--context NAME]                      Revoke and remove the selected session
   dashboard                                    Show identity, roles, academic ID and courses
   version [--server]                           Show the CLI or server version
   health                                       Check API readiness
@@ -105,10 +108,13 @@ func main() {
 }
 
 type cli struct {
-	ctx              context.Context
-	out, diagnostics io.Writer
-	base, token, dev string
-	json             bool
+	ctx                     context.Context
+	out, diagnostics        io.Writer
+	base, token, dev        string
+	json                    bool
+	contextName, credential string
+	server                  *serverConfig
+	client                  *http.Client
 }
 
 func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
@@ -116,6 +122,7 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 	flags := flag.NewFlagSet("mcmctl", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
 	flags.StringVar(&c.base, "url", os.Getenv("MCM_URL"), "MCM API base URL")
+	c.contextFlag(flags)
 	flags.BoolVar(&c.json, "json", false, "machine-readable JSON")
 	showVersion := flags.Bool("version", false, "print the CLI version and exit")
 	flags.Usage = func() { fmt.Fprint(out, usage) }
@@ -137,17 +144,34 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 	if args[0] == "completion" {
 		return completion(out, args[1:])
 	}
+	if args[0] == "config" {
+		return c.configCommand(args[1:])
+	}
 	c.base = strings.TrimRight(c.base, "/")
 	if c.base != "" {
 		if err := checkURL(c.base); err != nil {
 			return err
 		}
 	}
-	if args[0] == "logout" && len(args) == 1 {
-		return c.logout()
-	}
 	if args[0] == "login" {
 		return c.login(args[1:])
+	}
+	if args[0] == "logout" {
+		if c.token != "" || c.dev != "" {
+			return errors.New("unset MCM_TOKEN and MCM_DEV_USER before logout")
+		}
+		f := flag.NewFlagSet("logout", flag.ContinueOnError)
+		f.SetOutput(io.Discard)
+		c.contextFlag(f)
+		if f.Parse(args[1:]) != nil || f.NArg() != 0 {
+			return errors.New("usage: mcmctl logout [--context NAME]")
+		}
+	}
+	if err := c.selectContext(); err != nil {
+		return err
+	}
+	if args[0] == "logout" {
+		return c.logout()
 	}
 	if args[0] == "token" {
 		if len(args) != 1 {
@@ -261,7 +285,7 @@ func (c *cli) do(method, path string, input, result any) error {
 	if c.dev != "" {
 		req.Header.Set("X-MCM-Dev-User", c.dev)
 	}
-	resp, err := transport.Do(req)
+	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return err
 	}

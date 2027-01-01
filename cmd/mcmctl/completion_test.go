@@ -90,12 +90,14 @@ func TestBashCompletion(t *testing.T) {
 		printf '%s\n' "${COMPREPLY[@]}"
 	`
 	for _, tc := range []struct{ line, want string }{
-		{"co", "completion\ncourse"},
+		{"co", "completion\nconfig\ncourse"},
 		{"completion ", "bash"},
 		{"--url ", ""},
 		{"--url http : //localhost : 8080 --json course ex", "export"},
 		{"--url = https : //example.org res", "resource"},
-		{"login --device --", "--issuer\n--client-id"},
+		{"login --device --", "--offline\n--context\n--issuer\n--client-id"},
+		{"--context dev config ", "get-contexts\nuse-context"},
+		{"login --offline --d", "--device"},
 		{"version --s", "--server"},
 		{"course update ", ""},
 		{"course update 5 --team-lock ", "none"},

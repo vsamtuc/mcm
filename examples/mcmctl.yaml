@@ -1,0 +1,22 @@
+apiVersion: mcm/v1
+kind: Config
+current-context: local
+servers:
+  - name: minikube
+    server: http://mcm.minikube
+    issuer: http://keycloak.mcm.minikube/realms/mcm
+    client-id: mcm
+  - name: production
+    server: https://mcm.example.edu
+    issuer: https://auth.example.edu/realms/mcm
+    client-id: mcm
+users:
+  - name: local-user
+  - name: production-user
+contexts:
+  - name: local
+    server: minikube
+    user: local-user
+  - name: prod
+    server: production
+    user: production-user

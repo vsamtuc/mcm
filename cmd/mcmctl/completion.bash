@@ -42,8 +42,8 @@ _mcmctl() {
     # Global options must precede the command.
     while ((first < n)); do
         case ${args[first]} in
-            --url) used+='--url '; first=$((first+2)) ;;
-            --url=*) used+='--url '; first=$((first+1)) ;;
+            --url|--context) used+="$word "; first=$((first+2)) ;;
+            --url=*|--context=*) used+="${word%%=*} "; first=$((first+1)) ;;
             --json|--json=*) used+='--json '; first=$((first+1)) ;;
             --version|--help|-h) return 0 ;;
             --) first=$((first+1)); break ;;
@@ -56,11 +56,12 @@ _mcmctl() {
 
     local cmd=${args[0]-} sub=${args[1]-} start=0
     if ((n == 0)); then
-        choices='completion login token logout dashboard version health import course instructor enroll withdraw roster provisioner resource team user help'
-        if [[ $prev != -- ]]; then choices+=' --url --json --version --help'; fi
+        choices='completion config login token logout dashboard version health import course instructor enroll withdraw roster provisioner resource team user help'
+        if [[ $prev != -- ]]; then choices+=' --url --context --json --version --help'; fi
     elif ((n == 1)); then
         case $cmd in
             completion) choices='bash' ;;
+            config) choices='get-contexts use-context' ;;
             version) choices='--server' ;;
             import) _mcmctl_files "$cur"; return 0 ;;
             course) choices='list get mine available create update activate deactivate password delete export' ;;
@@ -75,7 +76,8 @@ _mcmctl() {
 
     # Positional choices and the first valid option position for each command.
     case "$cmd $sub" in
-        'login '*) start=1; choices='--device --issuer --client-id' ;;
+        'login '*) start=1; choices='--device --offline --context --issuer --client-id' ;;
+        'logout '*) start=1; choices='--context' ;;
         'enroll '*) if ((n == 2)); then choices='--password-stdin'; fi ;;
         'course create' | 'course update')
             start=3
@@ -113,7 +115,7 @@ _mcmctl() {
             if [[ $word != --depends ]]; then used+=" ${word%%=*} "; fi
             case $word in
                 --password|--password-stdin) used+='--password --password-stdin '; continue ;;
-                --yes|--cascade|--device|--*=*) continue ;;
+                --yes|--cascade|--device|--offline|--*=*) continue ;;
             esac
             # All other options consume exactly one argument.
             i=$((i+1))

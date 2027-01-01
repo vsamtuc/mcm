@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,11 +27,16 @@ type session struct {
 	Issuer   string
 	ClientID string
 	Token    *oauth2.Token
+	Offline  bool
 }
 
 func (s session) config() oauth2.Config {
 	base := s.Issuer + "/protocol/openid-connect/"
-	return oauth2.Config{ClientID: s.ClientID, RedirectURL: callbackURL, Scopes: []string{"openid", "profile", "email"},
+	scopes := []string{"openid", "profile", "email"}
+	if s.Offline {
+		scopes = append(scopes, "offline_access")
+	}
+	return oauth2.Config{ClientID: s.ClientID, RedirectURL: callbackURL, Scopes: scopes,
 		Endpoint: oauth2.Endpoint{
 			AuthURL: base + "auth", TokenURL: base + "token",
 			DeviceAuthURL: base + "auth/device",
@@ -46,41 +52,40 @@ func sessionFile() (string, error) {
 	return filepath.Join(dir, "mcmctl", "session.json"), nil
 }
 
-func (s session) save() error {
-	path, err := sessionFile()
+func (c *cli) sessionPath() (string, error) {
+	if c.credential != "" {
+		return c.credential, nil
+	}
+	return sessionFile()
+}
+
+func (c *cli) lockSession() (func(), error) {
+	path, err := c.sessionPath()
+	if err != nil {
+		return nil, err
+	}
+	return lockFile(c.ctx, path)
+}
+
+func (c *cli) save(s session) error {
+	path, err := c.sessionPath()
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(dir, ".login-")
+	data, err := json.Marshal(s)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(s)
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(f.Name(), path)
+	return atomicWrite(path, data)
 }
 
 func (c *cli) load() (session, error) {
 	var s session
-	path, err := sessionFile()
+	path, err := c.sessionPath()
 	if err != nil {
 		return s, err
 	}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, errors.New("run mcmctl login or set MCM_URL and MCM_TOKEN")
-	}
+	data, err := readPrivateFile(path)
 	if err != nil {
 		return s, err
 	}
@@ -90,23 +95,46 @@ func (c *cli) load() (session, error) {
 	if c.base != "" && c.base != s.Server {
 		return s, errors.New("saved session belongs to another MCM server, sign in again")
 	}
+	if c.server != nil && (c.server.Issuer != s.Issuer || c.server.ClientID != s.ClientID) {
+		return s, errors.New("credential belongs to another issuer or client, restore the context or choose a new user name")
+	}
 	c.base = s.Server
 	return s, nil
 }
 
+func (c *cli) checkBinding() error {
+	_, err := c.load()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func (c *cli) resume() error {
+	// Read only after locking so concurrent commands pick up rotated tokens.
+	unlock, err := c.lockSession()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	s, err := c.load()
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("run mcmctl login or set MCM_URL and MCM_TOKEN")
+	}
 	if err != nil {
 		return err
 	}
 	if !s.Token.Valid() {
 		cfg := s.config()
-		ctx := context.WithValue(c.ctx, oauth2.HTTPClient, transport)
+		ctx := context.WithValue(c.ctx, oauth2.HTTPClient, c.httpClient())
 		s.Token, err = cfg.TokenSource(ctx, s.Token).Token()
 		if err != nil {
+			if s.Offline {
+				return errors.New("could not refresh offline access, check Keycloak or run mcmctl login --offline again")
+			}
 			return errors.New("could not refresh the session, run mcmctl login")
 		}
-		if err = s.save(); err != nil {
+		if err = c.save(s); err != nil {
 			return err
 		}
 	}
@@ -118,20 +146,39 @@ func (c *cli) login(args []string) error {
 	if c.token != "" || c.dev != "" {
 		return errors.New("unset MCM_TOKEN and MCM_DEV_USER before login")
 	}
-	if c.base == "" {
-		return errors.New("set MCM_URL or --url")
-	}
-	s := session{Server: c.base}
+	var s session
 	f := flag.NewFlagSet("login", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
+	c.contextFlag(f)
+	f.BoolVar(&s.Offline, "offline", false, "request offline access")
 	device := f.Bool("device", false, "authorize on another device")
 	f.StringVar(&s.Issuer, "issuer", os.Getenv("MCM_ISSUER"), "Keycloak realm URL")
-	f.StringVar(&s.ClientID, "client-id", "mcm", "Keycloak public client")
+	f.StringVar(&s.ClientID, "client-id", "", "Keycloak public client")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
 	s.Issuer = strings.TrimRight(s.Issuer, "/")
-	if f.NArg() != 0 || s.ClientID == "" || checkURL(s.Issuer) != nil {
+	if err := c.selectContext(); err != nil {
+		return err
+	}
+	if c.base == "" {
+		return errors.New("set MCM_URL or --url")
+	}
+	s.Server = c.base
+	if c.server != nil {
+		if (s.Issuer != "" && s.Issuer != c.server.Issuer) || (s.ClientID != "" && s.ClientID != c.server.ClientID) {
+			return errors.New("issuer or client ID conflicts with the selected context")
+		}
+		s.Issuer, s.ClientID = c.server.Issuer, c.server.ClientID
+		// Check before contacting a changed endpoint, then again at commit time
+		// in case another login finished during browser authorization.
+		if err := c.checkBinding(); err != nil {
+			return err
+		}
+	} else if s.ClientID == "" {
+		s.ClientID = "mcm"
+	}
+	if f.NArg() != 0 || checkURL(s.Issuer) != nil {
 		return errors.New("provide a trusted Keycloak realm URL with --issuer or MCM_ISSUER")
 	}
 	var token *oauth2.Token
@@ -146,7 +193,16 @@ func (c *cli) login(args []string) error {
 		token, err = c.authorize(s.config(), listener)
 	}
 	if err != nil {
+		if s.Offline && c.ctx.Err() == nil {
+			return fmt.Errorf("%w (offline login requires the offline_access realm role and client scope)", err)
+		}
 		return err
+	}
+	if s.Offline {
+		scope, _ := token.Extra("scope").(string)
+		if token.RefreshToken == "" || !slices.Contains(strings.Fields(scope), "offline_access") {
+			return errors.New("Keycloak did not grant offline access, check the offline_access role and client scope")
+		}
 	}
 	s.Token = token
 	// Only replace the previous session once MCM accepts the new token.
@@ -156,7 +212,17 @@ func (c *cli) login(args []string) error {
 	if err := probe.command([]string{"dashboard"}); err != nil {
 		return err
 	}
-	if err := s.save(); err != nil {
+	unlock, err := c.lockSession()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if c.server != nil {
+		if err := c.checkBinding(); err != nil {
+			return err
+		}
+	}
+	if err := c.save(s); err != nil {
 		return err
 	}
 	return c.success()
@@ -202,7 +268,7 @@ func (c *cli) authorize(cfg oauth2.Config, l net.Listener) (*oauth2.Token, error
 		if code == "" {
 			return nil, errors.New("Keycloak login was cancelled or denied")
 		}
-		token, err := cfg.Exchange(context.WithValue(ctx, oauth2.HTTPClient, transport), code, oauth2.VerifierOption(verifier))
+		token, err := cfg.Exchange(context.WithValue(ctx, oauth2.HTTPClient, c.httpClient()), code, oauth2.VerifierOption(verifier))
 		if err != nil {
 			return nil, errors.New("Keycloak code exchange failed, check the client and callback URL")
 		}
@@ -211,11 +277,19 @@ func (c *cli) authorize(cfg oauth2.Config, l net.Listener) (*oauth2.Token, error
 }
 
 func (c *cli) logout() error {
-	s, err := c.load()
+	unlock, err := c.lockSession()
 	if err != nil {
 		return err
 	}
-	path, err := sessionFile()
+	defer unlock()
+	s, err := c.load()
+	if errors.Is(err, os.ErrNotExist) {
+		return errors.New("run mcmctl login or set MCM_URL and MCM_TOKEN")
+	}
+	if err != nil {
+		return err
+	}
+	path, err := c.sessionPath()
 	if err != nil {
 		return err
 	}
@@ -224,17 +298,24 @@ func (c *cli) logout() error {
 	}
 	if s.Token.RefreshToken != "" {
 		data := url.Values{"client_id": {s.ClientID}, "refresh_token": {s.Token.RefreshToken}}
-		req, err := http.NewRequestWithContext(c.ctx, "POST", s.Issuer+"/protocol/openid-connect/logout", strings.NewReader(data.Encode()))
+		endpoint := "logout"
+		if s.Offline {
+			endpoint = "revoke"
+			data.Del("refresh_token")
+			data.Set("token", s.Token.RefreshToken)
+			data.Set("token_type_hint", "refresh_token")
+		}
+		req, err := http.NewRequestWithContext(c.ctx, "POST", s.Issuer+"/protocol/openid-connect/"+endpoint, strings.NewReader(data.Encode()))
 		if err != nil {
 			return err
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		res, err := transport.Do(req)
+		res, err := c.httpClient().Do(req)
 		if err == nil {
 			res.Body.Close()
 		}
 		if err != nil || res.StatusCode/100 != 2 {
-			return errors.New("local session removed, Keycloak logout could not be confirmed")
+			return errors.New("local session removed, Keycloak logout or revocation could not be confirmed")
 		}
 	}
 	return c.success()
@@ -243,7 +324,7 @@ func (c *cli) logout() error {
 // Device authorization needs only outbound requests. Keep the device code
 // private and reserve stdout for the command result.
 func (c *cli) authorizeDevice(cfg oauth2.Config) (*oauth2.Token, error) {
-	ctx := context.WithValue(c.ctx, oauth2.HTTPClient, transport)
+	ctx := context.WithValue(c.ctx, oauth2.HTTPClient, c.httpClient())
 	verifier := oauth2.GenerateVerifier()
 	grant, err := cfg.DeviceAuth(ctx, oauth2.S256ChallengeOption(verifier))
 	if err != nil {

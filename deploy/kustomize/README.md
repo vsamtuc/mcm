@@ -161,6 +161,20 @@ and PKCE S256 enabled. Use the public HTTPS realm and MCM URLs for shared deploy
 The callback listens only on the workstation running the CLI. See the
 [CLI guide](../../cmd/mcmctl/README.md) for examples.
 
+For `mcmctl login --offline`, check the `mcm` client in both development and
+production. The shared realm import includes `offline_access` as an optional
+client scope. Verify that the default realm role includes the `offline_access`
+realm role and the client can use it. Check effective roles for existing
+accounts, especially on upgraded realms. When importing users explicitly,
+include `default-roles-mcm` in their realm roles or grant `offline_access`
+separately. The CLI rejects a response without
+the requested offline scope or refresh token. Keep direct access grants disabled.
+
+Review **Offline Session Idle** and **Offline Session Max Limited** in
+Keycloak's session settings. The former limits inactivity. Enabling the
+latter allows a fixed lifetime even with regular use. See
+[Keycloak offline access](https://www.keycloak.org/docs/latest/server_admin/#_offline-access).
+
 ## OpenBao Transit
 
 ### Install the bundled service
