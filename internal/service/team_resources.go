@@ -154,6 +154,7 @@ func (s *Service) teamResources(ctx context.Context, cid int64, teams []course.T
 		for i, t := range teams {
 			if t.Status == course.Finalized {
 				teams[i].Resources = append(t.Resources, course.TeamResource{
+					SetName:       set.Name,
 					PublicNames:   names[t.ID],
 					HasSecrets:    secrets[t.ID],
 					ExpiresAt:     set.ExpiresAt,

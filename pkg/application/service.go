@@ -134,6 +134,7 @@ type Service interface {
 	ReleaseAllGrants(ctx context.Context, cid int64, expected resource.ReleasePlan) error
 
 	// RemoveResourceSet schedules cleanup of all grants. A non-nil count must match at confirmation.
+	RenameResourceSet(ctx context.Context, courseID, id int64, name string) error
 	RemoveResourceSet(ctx context.Context, courseID, setID int64, opts resource.Removal) error
 
 	// Return all resource sets associated with a given course. Caller must be

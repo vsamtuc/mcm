@@ -1,0 +1,1 @@
+ALTER TABLE resource_sets ALTER COLUMN name DROP NOT NULL;

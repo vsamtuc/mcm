@@ -17,7 +17,7 @@ import (
 
 type grantRow struct {
 	resource.Grant
-	Class, Owner, Team string
+	Class, Owner, Team, SetName string
 }
 
 type grantColumn struct{ Key, Label string }
@@ -76,7 +76,7 @@ func (p *resourcePageData) filterRows(rows []grantRow) {
 			continue
 		}
 		if search != "" {
-			text := fmt.Sprintf("#%d %s %s %s %s", row.ID, row.Class, row.Owner, row.Team, row.PublicName)
+			text := fmt.Sprintf("#%d %s %s %s %s %s", row.ID, row.SetName, row.Class, row.Owner, row.Team, row.PublicName)
 			if !strings.Contains(strings.ToLower(text), search) {
 				continue
 			}
@@ -249,13 +249,14 @@ func (h *coursePageHandler) resourcesPage(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
-	classes := map[int64]string{}
+	sets := map[int64]resource.TeamSet{}
 	for _, set := range page.Sets {
-		classes[set.ID] = set.Name + " " + set.Version
+		sets[set.ID] = set
 	}
 	rows := make([]grantRow, 0, len(grants))
 	for _, g := range grants {
-		row := grantRow{Grant: g, Class: classes[g.SetID]}
+		set := sets[g.SetID]
+		row := grantRow{Grant: g, SetName: set.SetName, Class: set.Name + " " + set.Version}
 		if g.OwnerType == resource.OwnerTypeTeam {
 			row.TeamID = g.OwnerID
 		}

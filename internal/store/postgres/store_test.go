@@ -155,6 +155,7 @@ func applyMigrations(t *testing.T, db *sql.DB) {
 		"0011_certificate_cache.up.sql",
 		"0012_set_names.up.sql",
 		"0013_enrollment_password.up.sql",
+		"0014_required_set_names.up.sql",
 	)
 }
 
@@ -220,6 +221,7 @@ func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
 		"0011_certificate_cache.up.sql",
 		"0012_set_names.up.sql",
 		"0013_enrollment_password.up.sql",
+		"0014_required_set_names.up.sql",
 	)
 	store := New(db)
 	seedProfessor(t, db)
@@ -295,6 +297,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 		"0011_certificate_cache.up.sql",
 		"0012_set_names.up.sql",
 		"0013_enrollment_password.up.sql",
+		"0014_required_set_names.up.sql",
 	)
 	st := New(db)
 	r, err := st.GetResource(ctx, 1)
@@ -306,6 +309,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 		t.Fatalf("legacy course %+v, error %v", c, err)
 	}
 	applyFiles(t, db,
+		"0014_required_set_names.down.sql",
 		"0013_enrollment_password.down.sql",
 		"0012_set_names.down.sql",
 		"0011_certificate_cache.down.sql",
@@ -374,6 +378,7 @@ func TestEnrollmentWindow(t *testing.T) {
 		"0011_certificate_cache.up.sql",
 		"0012_set_names.up.sql",
 		"0013_enrollment_password.up.sql",
+		"0014_required_set_names.up.sql",
 	)
 	s := New(db)
 	const sub = "00000000-0000-0000-0000-000000000022"
@@ -458,6 +463,7 @@ func TestEnrollmentWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyFiles(t, db,
+		"0014_required_set_names.down.sql",
 		"0013_enrollment_password.down.sql",
 		"0012_set_names.down.sql",
 		"0011_certificate_cache.down.sql",
@@ -801,6 +807,16 @@ func TestUpgradeDemoAllocation(t *testing.T) {
 		"0012_set_names.up.sql",
 		"0013_enrollment_password.up.sql",
 	)
+	_, err = db.ExecContext(ctx, `
+ INSERT INTO resource_sets(course_id,resource_class_id,owner_type,name,provisioner_id)
+ SELECT course_id,resource_class_id,owner_type,'demo',provisioner_id FROM resource_sets WHERE id=1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applyFiles(t, db, "0014_required_set_names.up.sql")
+	if set, err := a.GetResourceSet(ctx, 1); err != nil || set.Name != "demo-2" {
+		t.Fatalf("backfill: %q, %v", set.Name, err)
+	}
 	if set, err := a.GetResourceSet(ctx, 1); err != nil || set.ProvisionerID != 1 {
 		t.Fatal("demo binding changed", set, err)
 	}

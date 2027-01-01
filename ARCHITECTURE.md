@@ -270,7 +270,11 @@ Provisioner. The API validates the envelope against a generated JSON Schema.
 The course service resolves instructor usernames and provisioner names,
 orders the resource sets by prerequisite and runs the normal driver and
 dependency checks. The store translates temporary IDs to persisted IDs
-inside a single transaction. Migration 0012 preserves names within a course.
+inside a single transaction. Migration 0014 backfills missing names and
+makes the course-scoped names introduced in 0012 mandatory. Creation and
+renaming serialize on the course lock. The store chooses a free class-based
+name when omitted. Renames change only the name and modification time,
+preserving the IDs used for dependencies and existing grants.
 Exports contain definitions only. Provisioner manifests are admin-only and
 the exporter includes only public configuration fields.
 

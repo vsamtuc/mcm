@@ -23,6 +23,7 @@ type Store interface {
 	ListResourceSetsByCourse(ctx context.Context, courseID int64) ([]ResourceSet, error)
 	ListResourceSetsByClass(ctx context.Context, resourceClassID int64) ([]ResourceSet, error)
 	UpdateResourceSet(ctx context.Context, rs ResourceSet) error
+	RenameResourceSet(ctx context.Context, courseID, id int64, name string) error
 	RemoveResourceSet(ctx context.Context, courseID, id int64, opts Removal) error
 
 	CreateResource(ctx context.Context, r Resource) (Resource, error)

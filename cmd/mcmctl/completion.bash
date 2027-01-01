@@ -67,7 +67,7 @@ _mcmctl() {
             instructor) choices='add remove' ;;
             roster) choices='list add remove' ;;
             provisioner) choices='types list get health create update remove export' ;;
-            resource) choices='provisioners classes sets grants kubeconfig secrets acquire release-all release remove-set schema create-set' ;;
+            resource) choices='provisioners classes sets grants kubeconfig secrets acquire release-all release remove-set rename-set schema create-set' ;;
             team) choices='list get create invite cancel accept decline leave add remove rename ready unready approve reject finalize replace disband acquire release' ;;
             user) choices='get grant revoke' ;;
         esac

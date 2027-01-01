@@ -67,6 +67,7 @@ const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
   resource acquire COURSE SET [--for USERNAME]
   resource release-all COURSE [--yes]  (preview without --yes)
   resource release COURSE GRANT [--cascade] --yes
+  resource rename-set COURSE SET NAME
   resource remove-set COURSE SET [--cascade] --yes  (deletes all resources in the set)
   resource schema CLASS set|resource|status|secrets
   resource create-set COURSE CLASS [--name NAME] [--owner team|student|student-in-team]

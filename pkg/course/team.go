@@ -18,6 +18,7 @@ const (
 
 // TeamResource exposes only identifiers and the class name, never driver credentials.
 type TeamResource struct {
+	SetName       string                     `json:"set_name"`
 	PublicNames   map[int64]string           `json:"public_names,omitempty"`
 	HasSecrets    map[int64]bool             `json:"has_secrets,omitempty"`
 	ExpiresAt     *time.Time                 `json:"expires_at,omitempty"`

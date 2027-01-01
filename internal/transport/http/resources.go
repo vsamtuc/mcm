@@ -83,6 +83,8 @@ func registerResourceRoutes(mux *http.ServeMux, h *coursePageHandler) {
 		}
 		writeJSON(w, 200, sets)
 	}))
+	mux.HandleFunc("PUT /api/courses/{id}/team-sets/{set}/name", withCourseID(h.renameTeamSet))
+	mux.HandleFunc("POST /courses/{id}/team-sets/{set}/rename", withCourseID(h.renameTeamSet))
 	mux.HandleFunc("DELETE /api/courses/{id}/team-sets/{set}", withCourseID(h.removeTeamSet))
 	mux.HandleFunc("POST /courses/{id}/team-sets/{set}/remove", withCourseID(h.removeTeamSet))
 	mux.HandleFunc("POST /api/courses/{id}/team-sets", withCourseID(h.createTeamSet))
@@ -237,8 +239,46 @@ func (h *coursePageHandler) createTeamSet(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, 201, struct {
-		ID int64 `json:"id"`
-	}{set.ID})
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}{set.ID, set.Name})
+}
+
+func (h *coursePageHandler) renameTeamSet(w http.ResponseWriter, r *http.Request, cid int64) {
+	id, err := strconv.ParseInt(r.PathValue("set"), 10, 64)
+	if err != nil || id <= 0 {
+		writeError(w, 400, "invalid resource set id")
+		return
+	}
+	var input struct {
+		Name string `json:"name"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	form := r.Method == http.MethodPost
+	if form {
+		input.Name = r.PostFormValue("name")
+	} else {
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF {
+			writeError(w, 400, "expected a resource set name")
+			return
+		}
+	}
+	err = h.service.RenameResourceSet(r.Context(), cid, id, input.Name)
+	if form && (errors.Is(err, resource.ErrSetName) || errors.Is(err, resource.ErrInvalidSetName)) {
+		h.renderDetail(w, r, cid, err.Error())
+		return
+	}
+	if err != nil {
+		handleCourseError(w, err)
+		return
+	}
+	if form {
+		http.Redirect(w, r, fmt.Sprintf("/courses/%d#resources", cid), 303)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *coursePageHandler) removeTeamSet(w http.ResponseWriter, r *http.Request, cid int64) {

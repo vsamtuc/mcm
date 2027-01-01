@@ -111,4 +111,42 @@ func exerciseManifest(t *testing.T, st interface {
 	if len(sets) != 2 || byName["app"].Dependencies["account"] != byName["user"].ID || byName["user"].ID == 0 {
 		t.Fatalf("bad bindings: %v", sets)
 	}
+
+	id := byName["user"].ID
+	if err = svc.RenameResourceSet(prof, c.ID, id, "wrong-course"); !errors.Is(err, resource.ErrNotFound) {
+		t.Fatal(err)
+	}
+	if err = svc.RenameResourceSet(prof, second.ID, id, "app"); !errors.Is(err, resource.ErrSetName) {
+		t.Fatal(err)
+	}
+	check(svc.RenameResourceSet(prof, second.ID, id, "login"))
+	renamed, err := svc.ExportCourse(prof, second.Code)
+	check(err)
+	if renamed.Spec.Sets["app"].Dependencies["account"] != "login" {
+		t.Fatal("stale prerequisite name")
+	}
+	child, err := st.GetResourceSet(ctx, byName["app"].ID)
+	check(err)
+	if child.Dependencies["account"] != id {
+		t.Fatal("dependency ID changed")
+	}
+
+	// Concurrent automatic names must be reserved under the course lock.
+	results := make(chan error, 3)
+	for range 3 {
+		go func() {
+			_, err := svc.CreateResourceSet(prof, second.ID, "", child.ResourceClassID, 0, resource.OwnerTypeTeam, nil, nil, nil)
+			results <- err
+		}()
+	}
+	for range 3 {
+		check(<-results)
+	}
+	renamed, err = svc.ExportCourse(prof, second.Code)
+	check(err)
+	for _, key := range []string{"demo", "demo-2", "demo-3"} {
+		if _, ok := renamed.Spec.Sets[key]; !ok {
+			t.Errorf("missing generated name %s", key)
+		}
+	}
 }

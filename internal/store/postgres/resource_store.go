@@ -140,9 +140,16 @@ func insertSet(ctx context.Context, tx *sql.Tx, rs resource.ResourceSet) (resour
 	if rs.ExpiredAt(time.Now()) {
 		return resource.ResourceSet{}, resource.ErrExpired
 	}
+	if rs.Name == "" {
+		name, err := defaultSetName(ctx, tx, rs)
+		if err != nil {
+			return resource.ResourceSet{}, err
+		}
+		rs.Name = name
+	}
 	err := tx.QueryRowContext(ctx, `
         INSERT INTO resource_sets (course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at,name)
-        VALUES ($1, $2, $3, $4, $5, $6,NULLIF($7,''))
+        VALUES ($1, $2, $3, $4, $5, $6,$7)
         ON CONFLICT (course_id,name) DO NOTHING
         RETURNING id, created_at, last_updated`,
 		rs.CourseID, rs.ResourceClassID, rs.OwnerType, rs.Spec, rs.ProvisionerID, rs.ExpiresAt, rs.Name,
@@ -164,7 +171,7 @@ func insertSet(ctx context.Context, tx *sql.Tx, rs resource.ResourceSet) (resour
 func (s *ResourceStore) GetResourceSet(ctx context.Context, id int64) (resource.ResourceSet, error) {
 	var rs resource.ResourceSet
 	err := s.db.QueryRowContext(ctx, `
-        SELECT id, COALESCE(name,''), course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`
+        SELECT id, name, course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`
         FROM resource_sets
         WHERE id = $1`, id,
 	).Scan(&rs.ID, &rs.Name, &rs.CourseID, &rs.ResourceClassID, &rs.OwnerType, &rs.Spec, &rs.ProvisionerID, &rs.ExpiresAt, &rs.Deleting, &rs.CreatedAt, &rs.LastUpdated, bindings{&rs.Dependencies})
@@ -176,7 +183,7 @@ func (s *ResourceStore) GetResourceSet(ctx context.Context, id int64) (resource.
 
 func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID int64) ([]resource.ResourceSet, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, COALESCE(name,''), course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`,
+        SELECT id, name, course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`,
         (SELECT count(*) FROM resources r WHERE r.resource_set_id=resource_sets.id)
         FROM resource_sets
         WHERE course_id = $1
@@ -199,7 +206,7 @@ func (s *ResourceStore) ListResourceSetsByCourse(ctx context.Context, courseID i
 
 func (s *ResourceStore) ListResourceSetsByClass(ctx context.Context, resourceClassID int64) ([]resource.ResourceSet, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, COALESCE(name,''), course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`
+        SELECT id, name, course_id, resource_class_id, owner_type, spec, provisioner_id, expires_at, deleting, created_at, last_updated,`+setBindings+`
         FROM resource_sets
         WHERE resource_class_id = $1
         ORDER BY id`, resourceClassID)
@@ -217,6 +224,66 @@ func (s *ResourceStore) ListResourceSetsByClass(ctx context.Context, resourceCla
 		out = append(out, rs)
 	}
 	return out, rows.Err()
+}
+
+// Both creation and rename lock the course before choosing a name.
+func defaultSetName(ctx context.Context, tx *sql.Tx, rs resource.ResourceSet) (string, error) {
+	var class resource.ResourceClass
+	err := tx.QueryRowContext(ctx, "SELECT name FROM resource_classes WHERE id=$1", rs.ResourceClassID).Scan(&class.Name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", resource.ErrNotFound
+	}
+	if err != nil {
+		return "", err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT name FROM resource_sets WHERE course_id=$1", rs.CourseID)
+	if err != nil {
+		return "", err
+	}
+	defer rows.Close()
+	used := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return "", err
+		}
+		used[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return "", err
+	}
+	return class.ResolveSetName("", used)
+}
+
+func (s *ResourceStore) RenameResourceSet(ctx context.Context, cid, id int64, name string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = lockedCourse(ctx, tx, cid); err != nil {
+		return err
+	}
+	var deleting, duplicate bool
+	err = tx.QueryRowContext(ctx, `
+ SELECT deleting,EXISTS(SELECT FROM resource_sets WHERE course_id=$1 AND id<>$2 AND name=$3)
+ FROM resource_sets WHERE course_id=$1 AND id=$2 FOR UPDATE`, cid, id, name).Scan(&deleting, &duplicate)
+	if errors.Is(err, sql.ErrNoRows) {
+		return resource.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if deleting {
+		return resource.ErrSetDeleting
+	}
+	if duplicate {
+		return resource.ErrSetName
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE resource_sets SET name=$1,last_updated=now() WHERE id=$2", name, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *ResourceStore) UpdateResourceSet(ctx context.Context, rs resource.ResourceSet) error {

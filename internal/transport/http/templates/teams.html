@@ -19,7 +19,7 @@
     <h2 class="text-xl font-semibold">Student and membership resources</h2>
     {{range .Personal}}
     <div class="space-y-2 border-t border-base-300 pt-3">
-      <strong>Set #{{.ID}} · {{.Name}} · {{.OwnerType}}</strong>
+      <strong>Set #{{.ID}} · {{.SetName}} · {{.Name}} · {{.OwnerType}}</strong>
       {{if eq .Name "kubernetes-namespace"}}<p class="text-sm">Releasing a namespace permanently deletes its contents.</p>{{end}}
       {{range $name,$id := .Dependencies}}<span>{{$name}} · Set #{{$id}}</span>{{end}}
       {{if .ExpiresAt}}<span>{{if .Expired}}Expired{{else}}Expires{{end}} {{.ExpiresAt.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}</span>{{end}}
@@ -159,7 +159,7 @@
           <h3 class="font-semibold">Team resources</h3>
           {{range .Resources}}
             <div class="flex flex-wrap items-center gap-2">
-              {{$set := .}}<span>{{.Name}} · Set #{{.SetID}} · {{len .IDs}}/{{.Limit}} allocated</span>
+              {{$set := .}}<span>{{.SetName}} · {{.Name}} · Set #{{.SetID}} · {{len .IDs}}/{{.Limit}} allocated</span>
               {{if eq .Name "kubernetes-namespace"}}<p class="text-sm">Releasing a namespace permanently deletes its contents.</p>{{end}}
               {{range $name,$id := .Dependencies}}<span>Requires {{$name}} · Set #{{$id}}</span>{{end}}
               {{if .ExpiresAt}}<span>{{if .Expired}}Expired{{else}}Expires{{end}} {{.ExpiresAt.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}</span>{{end}}

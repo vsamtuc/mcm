@@ -101,7 +101,8 @@ func printTeams(w io.Writer, teams []course.Team) {
 	for _, t := range teams {
 		fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%v\t%v\t%v\n", t.ID, t.CourseID, clean(t.Name), t.Status, t.Ready, t.Members, t.Invitations)
 		for _, rs := range t.Resources {
-			fmt.Fprintf(w, "  Set %d · %s · %d/%d allocated\n", rs.SetID, clean(rs.Name), len(rs.IDs), rs.Limit)
+			fmt.Fprintf(w, "  Set %d · %s · %s · %d/%d allocated\n",
+				rs.SetID, clean(rs.SetName), clean(rs.Name), len(rs.IDs), rs.Limit)
 			if rs.Deleting {
 				fmt.Fprintln(w, "    Removal in progress")
 			}

@@ -114,7 +114,7 @@
     <p>Students request resources on the Teams page. Team and membership grants require a finalized team. Prerequisite sets must have a limit of one.</p>
     {{range .TeamSets}}
       <div class="border-t border-base-300 pt-3 space-y-2">
-        <p><strong>Set #{{.ID}} · {{if .SetName}}{{.SetName}} · {{end}} {{.Name}} {{.Version}}</strong> · Provisioner {{index $.TargetNames .ProvisionerID}} (#{{.ProvisionerID}}) · {{.OwnerType}} · Limit per owner {{.Limit}}</p>
+        <p><strong>Set #{{.ID}} · {{.SetName}} · {{.Name}} {{.Version}}</strong> · Provisioner {{index $.TargetNames .ProvisionerID}} (#{{.ProvisionerID}}) · {{.OwnerType}} · Limit per owner {{.Limit}}</p>
         {{range $name,$target := .Dependencies}}<p>Requires {{$name}} · Set #{{$target}}</p>{{end}}
         {{if .ExpiresAt}}<span>{{if .Expired}}Expired{{else}}Expires{{end}} {{.ExpiresAt.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}</span>{{end}}
         {{if .Deleting}}
@@ -122,6 +122,16 @@
         {{else}}
           <div class="flex flex-wrap items-start justify-between gap-3">
             <a class="link" href="/courses/{{$.Course.ID}}/resources?set={{.ID}}">View grants · {{.AllocationCount}}</a>
+            <details>
+              <summary class="btn btn-sm btn-outline">Rename</summary>
+              <form method="post" action="/courses/{{$.Course.ID}}/team-sets/{{.ID}}/rename" class="mt-3 space-y-2">
+                <label>Set name
+                  <input class="input input-bordered" name="name" value="{{.SetName}}" required maxlength="63"
+                         pattern="[a-z]([a-z0-9\-]*[a-z0-9])?" title="Lowercase letters, digits and internal hyphens">
+                </label>
+                <button class="btn btn-sm btn-primary">Save name</button>
+              </form>
+            </details>
             <details>
               <summary class="btn btn-sm btn-outline btn-error">Remove</summary>
               <form method="post" action="/courses/{{$.Course.ID}}/team-sets/{{.ID}}/remove" class="mt-3 space-y-2">
@@ -145,8 +155,8 @@
     <summary class="cursor-pointer font-semibold">Create {{$class.Name}} {{$class.Version}} · {{$owner}}</summary>
     <form method="post" action="/courses/{{$.Course.ID}}/team-sets" class="flex flex-wrap items-end gap-3 border-t border-base-300 pt-3">
       <p class="w-full">{{$class.Description}}</p>
-      <label>Set name (optional)
-        <input class="input input-bordered block" name="name" maxlength="63" pattern="[a-z]([a-z0-9\-]*[a-z0-9])?" placeholder="lab-access">
+      <label>Set name (automatic if blank)
+        <input class="input input-bordered block" name="name" maxlength="63" pattern="[a-z]([a-z0-9\-]*[a-z0-9])?" placeholder="{{$class.DefaultSetName}}">
       </label>
       <input type="hidden" name="class_id" value="{{$class.ID}}">
       <input type="hidden" name="owner_type" value="{{$owner}}">
@@ -158,7 +168,7 @@
         <select class="select select-bordered block" name="dependency.{{$name}}" {{if $input.Required}}required{{end}}>
           <option value="">{{if $input.Required}}Choose a prerequisite{{else}}None (optional){{end}}</option>
           {{range $.TeamSets}}{{if and (not .Deleting) (not .Expired) (eq .Name $input.Class) (eq .Version $input.Version) (eq .OwnerType $requiredOwner) (eq .Limit 1)}}
-          <option value="{{.ID}}" {{if $input.SameProvisioner}}data-target="{{.ProvisionerID}}"{{end}}>Set #{{.ID}} · {{if .SetName}}{{.SetName}} · {{end}} {{index $.TargetNames .ProvisionerID}}</option>
+          <option value="{{.ID}}" {{if $input.SameProvisioner}}data-target="{{.ProvisionerID}}"{{end}}>Set #{{.ID}} · {{.SetName}} · {{index $.TargetNames .ProvisionerID}}</option>
           {{end}}{{end}}
         </select>
       </label>

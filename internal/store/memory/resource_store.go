@@ -103,21 +103,20 @@ func (s *ResourceStore) CreateResourceSet(ctx context.Context, rs resource.Resou
 }
 
 func (s *ResourceStore) insertSet(rs resource.ResourceSet) (resource.ResourceSet, error) {
-	if rs.Name != "" {
-		for _, other := range s.sets {
-			if other.CourseID == rs.CourseID && other.Name == rs.Name {
-				return resource.ResourceSet{}, resource.ErrSetName
-			}
-		}
-	}
 	if _, ok := s.provisioners[rs.ProvisionerID]; !ok {
 		return resource.ResourceSet{}, resource.ErrNotFound
 	}
 
-	if _, ok := s.classes[rs.ResourceClassID]; !ok {
+	class, ok := s.classes[rs.ResourceClassID]
+	if !ok {
 		return resource.ResourceSet{}, resource.ErrNotFound
 	}
 
+	name, err := class.ResolveSetName(rs.Name, s.setNames(rs.CourseID, 0))
+	if err != nil {
+		return resource.ResourceSet{}, err
+	}
+	rs.Name = name
 	now := time.Now().UTC()
 	for _, id := range rs.Dependencies {
 		target, ok := s.sets[id]
@@ -187,6 +186,41 @@ func (s *ResourceStore) ListResourceSetsByClass(ctx context.Context, resourceCla
 	return out, nil
 }
 
+func (s *ResourceStore) setNames(cid, except int64) map[string]bool {
+	used := map[string]bool{}
+	for _, set := range s.sets {
+		if set.CourseID == cid && set.ID != except {
+			used[set.Name] = true
+		}
+	}
+	return used
+}
+
+func (s *ResourceStore) RenameResourceSet(ctx context.Context, cid, id int64, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	rs, ok := s.sets[id]
+	if !ok || rs.CourseID != cid {
+		return resource.ErrNotFound
+	}
+	if rs.Deleting {
+		return resource.ErrSetDeleting
+	}
+	if name == "" {
+		return resource.ErrInvalidSetName
+	}
+	if _, err := s.classes[rs.ResourceClassID].ResolveSetName(name, s.setNames(cid, id)); err != nil {
+		return err
+	}
+	rs.Name = name
+	rs.LastUpdated = time.Now().UTC()
+	s.sets[id] = rs
+	return nil
+}
+
 func (s *ResourceStore) UpdateResourceSet(ctx context.Context, rs resource.ResourceSet) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -217,6 +251,7 @@ func (s *ResourceStore) UpdateResourceSet(ctx context.Context, rs resource.Resou
 			}
 		}
 	}
+	rs.Name = old.Name
 	rs.ExpiresAt = old.ExpiresAt
 	rs.LastUpdated = time.Now().UTC()
 	rs = cloneSet(rs)

@@ -444,6 +444,10 @@ func (s *Store) UpdateResourceSet(ctx context.Context, rs resource.ResourceSet) 
 	return s.resources.UpdateResourceSet(ctx, rs)
 }
 
+func (s *Store) RenameResourceSet(ctx context.Context, cid, id int64, name string) error {
+	return s.resources.RenameResourceSet(ctx, cid, id, name)
+}
+
 func (s *Store) RemoveResourceSet(ctx context.Context, courseID, id int64, opts resource.Removal) error {
 	if err := ctx.Err(); err != nil {
 		return err

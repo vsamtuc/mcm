@@ -22,7 +22,8 @@ import (
 )
 
 type resourceSetID struct {
-	ID int64 `json:"id"`
+	Name string `json:"name"`
+	ID   int64  `json:"id"`
 }
 
 func number(s string) bool {
@@ -128,6 +129,9 @@ func (c *cli) command(a []string) error {
 				enc.SetIndent("", "  ")
 			}
 			return enc.Encode(doc)
+		}
+		if a[1] == "rename-set" && len(a) == 5 && number(a[3]) {
+			return c.request("PUT", path+"/"+a[3]+"/name", map[string]string{"name": a[4]}, nil)
 		}
 		if a[1] == "create-set" && len(a) >= 4 && number(a[3]) {
 			class, _ := strconv.ParseInt(a[3], 10, 64)
@@ -445,7 +449,7 @@ func (c *cli) print(value any) error {
 			)
 		}
 	case *resourceSetID:
-		fmt.Fprintf(w, "Created resource set %d\n", v.ID)
+		fmt.Fprintf(w, "Created resource set %d · %s\n", v.ID, clean(v.Name))
 	case *[]resource.ResourceClass:
 		fmt.Fprintln(w, "ID\tCLASS\tVERSION\tDESCRIPTION")
 		for _, item := range *v {

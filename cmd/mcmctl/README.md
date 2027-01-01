@@ -65,7 +65,16 @@ The importing professor becomes a primary instructor. An optional
 Each key under `resource_sets` is a unique name of up to 63 lowercase ASCII
 letters, digits and hyphens, beginning with a letter and ending with a letter
 or digit. Use `--name lab-access` with `resource create-set` to specify one.
-For unnamed sets, export generates a name such as `set-14`.
+If omitted during creation, the server chooses a name based on the class.
+Kubernetes sets default to `namespace`, `user-certificate`, `k8s-role` and
+`k8s-rolebinding`. Repeated defaults gain suffixes such as `-2` and `-3`.
+An explicitly requested name must be available within the course.
+
+Use `mcmctl resource sets 3` to see the names and IDs. A course manager can
+run `mcmctl resource rename-set 3 14 lab-access` to rename set 14 in course 3.
+Exports use the new name for the set and all references to it. IDs and
+existing grants stay the same.
+
 Each definition specifies `class`, `version` and `owner_type` (Student, Team
 or StudentInTeam). The optional `spec` holds the driver configuration including
 `limit`. Use RFC3339 timestamps for `expires_at` and other dates.

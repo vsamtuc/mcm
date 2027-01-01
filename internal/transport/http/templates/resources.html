@@ -24,7 +24,7 @@
         <select name="id" class="select select-bordered w-full mt-1" required>
           <option value="">Choose a set</option>
           {{range .Sets}}{{if and (not .Deleting) (not .Expired)}}
-          <option value="{{.ID}}" {{if eq $.Selected .ID}}selected{{end}}>#{{.ID}} · {{.Name}} {{.Version}} · {{.OwnerType}}{{with .ExpiresAt}} · expires {{.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}{{end}}{{range $name,$target := .Dependencies}} · {{$name}} #{{$target}}{{end}}</option>
+          <option value="{{.ID}}" {{if eq $.Selected .ID}}selected{{end}}>#{{.ID}} · {{.SetName}} · {{.Name}} {{.Version}} · {{.OwnerType}}{{with .ExpiresAt}} · expires {{.UTC.Format "02 Jan 2006, 15:04:05 UTC"}}{{end}}{{range $name,$target := .Dependencies}} · {{$name}} #{{$target}}{{end}}</option>
           {{end}}{{end}}
         </select>
       </label>
@@ -67,7 +67,7 @@
         <label class="text-sm">Set
           <select class="select select-bordered select-sm block mt-1 !py-0 !leading-normal" name="set">
             <option value="">All sets</option>
-            {{range .Sets}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) ($.Filter.Get "set")}}selected{{end}}>#{{.ID}} · {{.Name}}</option>{{end}}
+            {{range .Sets}}<option value="{{.ID}}" {{if eq (printf "%d" .ID) ($.Filter.Get "set")}}selected{{end}}>#{{.ID}} · {{.SetName}} · {{.Name}}</option>{{end}}
           </select>
         </label>
         <label class="text-sm">Phase
@@ -94,7 +94,7 @@
         {{range .Rows}}
           <tr class="hover" id="grant-{{.ID}}">
             <td class="font-mono font-semibold">#{{.ID}}{{with .PublicName}}<div class="text-xs">{{.}}</div>{{end}}</td>
-            <td>#{{.SetID}}<div class="text-xs opacity-70 whitespace-nowrap">{{.Class}}</div></td>
+            <td>#{{.SetID}} · {{.SetName}}<div class="text-xs opacity-70 whitespace-nowrap">{{.Class}}</div></td>
             <td><strong>{{.Owner}}</strong><div class="text-xs opacity-70">{{if eq .OwnerType "StudentInTeam"}}Membership{{else}}{{.OwnerType}}{{end}}</div></td>
             <td>{{if .Team}}{{.Team}} <span class="text-xs opacity-70">#{{.TeamID}}</span>{{else}}—{{end}}</td>
             <td><span class="badge badge-sm {{if eq .Phase "active"}}badge-success{{else if eq .Phase "failed"}}badge-error{{else if .Releasing}}badge-warning{{else}}badge-info{{end}}">{{.Phase}}</span></td>

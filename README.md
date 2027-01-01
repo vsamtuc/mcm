@@ -38,8 +38,15 @@ term and deadlines, then run `mcmctl import course.yaml`. See the
 permissions and separate provisioner definitions.
 
 When creating a resource set on the course page, switch between Fields,
-JSON and YAML. The editor uses the driver's set schema. Resource set names
-are optional and can be used in manifests to reference prerequisites.
+JSON and YAML. The editor uses the driver's set schema. Every resource set
+has a unique name within its course. Leave the field blank for a class-based
+name such as `namespace` or `namespace-2`. Use **Rename** on the course page
+or `mcmctl resource rename-set COURSE SET NAME` to change it. Renaming keeps
+existing resources and dependencies intact.
+
+The API returns both `id` and `name` on set creation. To rename a set, send
+`{"name":"lab-access"}` to `PUT /api/courses/{id}/team-sets/{set}/name`.
+A duplicate name returns HTTP 409.
 
 ## Command line
 
@@ -362,7 +369,7 @@ historical schema fixture from commit `d5c9da7`.
 ## Database migrations
 
 Outside development mode, MCM requires `DATABASE_URL` and a clean schema at
-**version 13**. The application checks this on startup. Run migrations
+**version 14**. The application checks this on startup. Run migrations
 separately using the [Kubernetes job](deploy/kustomize/README.md) or an
 installed golang-migrate CLI against the intended database.
 
@@ -407,6 +414,9 @@ at ID 1 and no demo sets using Null.
 Migration 0008 adds membership ownership and named set and grant bindings.
 Existing grants have no dependencies. Before downgrading, remove dependent
 sets and release student and membership demo grants.
+
+Migration 0014 fills missing resource set names in ID order, preserving
+existing names, and requires a name for every set.
 
 Migration 0013 adds an optional clear-text enrollment password. Existing
 courses keep their previous scheduling rules.

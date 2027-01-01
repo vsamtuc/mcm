@@ -227,23 +227,10 @@ func (s *Service) exportSets(ctx context.Context, cid int64) (map[string]applica
 		provisioners[p.ID] = p.Name
 	}
 	names := map[int64]string{}
-	used := map[string]bool{}
 	for _, rs := range sets {
-		if !rs.Deleting && rs.Name != "" {
+		if !rs.Deleting {
 			names[rs.ID] = rs.Name
-			used[rs.Name] = true
 		}
-	}
-	for _, rs := range sets {
-		if rs.Deleting || rs.Name != "" {
-			continue
-		}
-		name := fmt.Sprintf("set-%d", rs.ID)
-		for i := 1; used[name]; i++ {
-			name = fmt.Sprintf("set-%d-%d", rs.ID, i)
-		}
-		names[rs.ID] = name
-		used[name] = true
 	}
 	out := map[string]application.SetSpec{}
 	for _, rs := range sets {

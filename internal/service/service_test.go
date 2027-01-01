@@ -254,6 +254,9 @@ func (s *stubStore) ListResourceSetsByClass(ctx context.Context, resourceClassID
 	return nil, nil
 }
 
+func (*stubStore) RenameResourceSet(context.Context, int64, int64, string) error {
+	panic("unexpected rename")
+}
 func (s *stubStore) UpdateResourceSet(ctx context.Context, rs resource.ResourceSet) error {
 	return nil
 }

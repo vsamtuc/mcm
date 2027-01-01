@@ -250,7 +250,7 @@ func (s *Service) CreateResourceSet(
 		return resource.ResourceSet{}, err
 	}
 	if name != "" && !naming.ValidLabel(name) {
-		return resource.ResourceSet{}, errors.New("set name must be an RFC 1035 label of up to 63 characters")
+		return resource.ResourceSet{}, resource.ErrInvalidSetName
 	}
 	specRaw, err := marshalSpec(spec)
 	if err != nil {
@@ -305,6 +305,16 @@ func (s *Service) validateSet(ctx context.Context, rs resource.ResourceSet,
 		}
 	}
 	return nil
+}
+
+func (s *Service) RenameResourceSet(ctx context.Context, cid, id int64, name string) error {
+	if err := s.requireCourseManager(ctx, cid); err != nil {
+		return err
+	}
+	if !naming.ValidLabel(name) {
+		return resource.ErrInvalidSetName
+	}
+	return s.store.RenameResourceSet(ctx, cid, id, name)
 }
 
 // RemoveResourceSet closes the set to acquisitions and schedules all outstanding
