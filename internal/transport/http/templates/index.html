@@ -4,11 +4,7 @@
   <h1 class="text-3xl font-bold">Welcome, {{.UserLabel}}</h1>
   {{if .AcademicID}}<p>MCM {{if .Staff}}professor{{else}}student{{end}} ID <strong>{{.AcademicID}}</strong></p>{{end}}
   {{if or .Staff .Student}}
-    <div class="flex flex-wrap gap-4 items-center justify-between">
-      <h2 class="text-xl font-semibold">{{if .Staff}}Courses you manage{{else}}My courses{{end}} ({{len .Courses}})</h2>
-      {{if .Staff}}<a class="btn btn-primary" href="/courses">Manage courses</a>
-      {{else}}<a class="btn btn-primary" href="/enroll">Manage enrollment</a>{{end}}
-    </div>
+    <h2 class="text-xl font-semibold">{{if .Staff}}Courses you manage{{else}}My courses{{end}} ({{len .Courses}})</h2>
     <div class="grid md:grid-cols-2 gap-4">
       {{range .Courses}}
         <article class="rounded-box bg-base-100 p-6 shadow-sm space-y-3">

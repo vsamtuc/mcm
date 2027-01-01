@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -304,8 +305,18 @@ func TestFirstAuthenticatedRequest(t *testing.T) {
 				if rec.Code != 200 {
 					t.Fatalf("%s status %d", path, rec.Code)
 				}
-				if path == "/" && strings.Contains(rec.Body.String(), `href="/enroll"`) != (tc.students > 0) {
-					t.Fatal("incorrect student navigation")
+				if path == "/" {
+					page := rec.Body.String()
+					if strings.Contains(page, `href="/enroll"`) != (tc.students > 0) {
+						t.Fatal("incorrect student navigation")
+					}
+					staff := slices.Contains(tc.roles, "professor") || slices.Contains(tc.roles, "admin")
+					if strings.Contains(page, `href="/courses"`) != staff {
+						t.Fatal("incorrect staff navigation")
+					}
+					if strings.Contains(page, "Manage courses") || strings.Contains(page, "Manage enrollment") {
+						t.Fatal("dashboard duplicates course navigation")
+					}
 				}
 				students, err := st.ListStudents(ctx)
 				if err != nil || len(students) != tc.students {
