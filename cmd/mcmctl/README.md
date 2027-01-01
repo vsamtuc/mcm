@@ -21,7 +21,9 @@ mcmctl import - < course.yaml
 Import creates a new course and its resource sets in a single transaction.
 There is no overwrite. Use a course ID or code to export a managed course.
 The export includes course settings, instructor usernames and set definitions.
-Students, teams, grants, credentials and sets being removed are excluded.
+**Course exports include the shared enrollment password in clear text.**
+Keep them private and change the password before reusing a course.
+Students, teams, grants, resource credentials and sets being removed are excluded.
 The importing professor becomes a primary instructor. An optional
 `instructors` mapping assigns existing professor usernames to `primary` or
 `assistant`. Set `active: false` to prepare a course before opening it.
@@ -165,6 +167,30 @@ mcmctl enroll 1
 mcmctl course mine
 mcmctl withdraw 1
 ```
+
+### Enrollment passwords
+
+The PASSWORD column shows which courses require a password.
+`mcmctl enroll 1` prompts without echo when needed. Use the shared course
+password from the instructor. Withdrawal does not require it.
+
+Primary instructors and admins can add `--password` to `course create`
+to protect a course immediately, or manage an existing course with
+
+```sh
+mcmctl course password 1          # set or rotate
+mcmctl course password 1 --show   # print the current shared password
+mcmctl course password 1 --clear  # restore open enrollment
+```
+
+Use a single nonblank line of up to 256 UTF-8 bytes without control characters.
+For automation, use `--password-stdin` on `course create`, `course password ID`
+or `enroll ID` with input redirected from a private file. Existing
+enrollments are preserved when the password changes.
+
+PostgreSQL and exported manifests contain the password in clear text.
+Import restores `spec.enrollment_password` automatically. Quote passwords
+in YAML, especially numeric ones. Remove the field for open enrollment.
 
 ## Teams
 

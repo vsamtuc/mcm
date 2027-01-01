@@ -19,6 +19,7 @@ func registerManifestRoutes(mux *http.ServeMux, h *coursePageHandler) error {
 		h.importManifest(w, r, validators)
 	})
 	mux.HandleFunc("GET /api/manifests/courses/{ref}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
 		out, err := h.service.ExportCourse(r.Context(), r.PathValue("ref"))
 		if err != nil {
 			handleCourseError(w, err)

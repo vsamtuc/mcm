@@ -154,6 +154,7 @@ func applyMigrations(t *testing.T, db *sql.DB) {
 		"0010_resource_secrets.up.sql",
 		"0011_certificate_cache.up.sql",
 		"0012_set_names.up.sql",
+		"0013_enrollment_password.up.sql",
 	)
 }
 
@@ -218,6 +219,7 @@ func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
 		"0010_resource_secrets.up.sql",
 		"0011_certificate_cache.up.sql",
 		"0012_set_names.up.sql",
+		"0013_enrollment_password.up.sql",
 	)
 	store := New(db)
 	seedProfessor(t, db)
@@ -292,6 +294,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 		"0010_resource_secrets.up.sql",
 		"0011_certificate_cache.up.sql",
 		"0012_set_names.up.sql",
+		"0013_enrollment_password.up.sql",
 	)
 	st := New(db)
 	r, err := st.GetResource(ctx, 1)
@@ -303,6 +306,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 		t.Fatalf("legacy course %+v, error %v", c, err)
 	}
 	applyFiles(t, db,
+		"0013_enrollment_password.down.sql",
 		"0012_set_names.down.sql",
 		"0011_certificate_cache.down.sql",
 		"0010_resource_secrets.down.sql",
@@ -369,6 +373,7 @@ func TestEnrollmentWindow(t *testing.T) {
 		"0010_resource_secrets.up.sql",
 		"0011_certificate_cache.up.sql",
 		"0012_set_names.up.sql",
+		"0013_enrollment_password.up.sql",
 	)
 	s := New(db)
 	const sub = "00000000-0000-0000-0000-000000000022"
@@ -379,7 +384,7 @@ func TestEnrollmentWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = s.SetSelfEnrollment(ctx, 1, id, true); !errors.Is(err, course.ErrEnrollmentClosed) {
+	if err = s.SetSelfEnrollment(ctx, 1, id, true, ""); !errors.Is(err, course.ErrEnrollmentClosed) {
 		t.Fatalf("old deadline: %v", err)
 	}
 	future := time.Now().Add(time.Hour)
@@ -387,7 +392,7 @@ func TestEnrollmentWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if err = s.SetSelfEnrollment(ctx, 1, id, true); err != nil {
+		if err = s.SetSelfEnrollment(ctx, 1, id, true, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -399,20 +404,61 @@ func TestEnrollmentWindow(t *testing.T) {
 	if _, err = s.UpdateCourse(ctx, 1, course.UpdateCourseInput{Active: &active}); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.SetSelfEnrollment(ctx, 1, id, false); !errors.Is(err, course.ErrEnrollmentClosed) {
+	if err = s.SetSelfEnrollment(ctx, 1, id, false, ""); !errors.Is(err, course.ErrEnrollmentClosed) {
 		t.Fatalf("inactive: %v", err)
 	}
 	active = true
 	if _, err = s.UpdateCourse(ctx, 1, course.UpdateCourseInput{Active: &active}); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.SetSelfEnrollment(ctx, 1, id, false); err != nil {
+	if err = s.SetSelfEnrollment(ctx, 1, id, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	if mine, err := s.StudentCourses(ctx, id); err != nil || len(mine) != 0 {
 		t.Fatalf("courses %v: %v", mine, err)
 	}
+	admin := auth.WithUser(ctx, auth.User{Subject: "admin", Roles: []string{"admin"}})
+	svc := service.New(s)
+	protected, err := svc.CreateCourse(admin, course.CreateCourseInput{
+		Code: "LAB13", Title: "Lab", Term: "Spring", AddDropDeadline: future, EnrollmentPassword: "first",
+	})
+	if err != nil || !protected.PasswordRequired {
+		t.Fatalf("protected create: %v", err)
+	}
+	cid := protected.ID
+	stored, err := svc.EnrollmentPassword(admin, cid)
+	if err != nil || stored != "first" {
+		t.Fatal("manager cannot read password")
+	}
+	if err = s.SetSelfEnrollment(ctx, cid, id, true, ""); !errors.Is(err, course.ErrEnrollmentPassword) {
+		t.Fatal(err)
+	}
+	if err = s.SetSelfEnrollment(ctx, cid, id, true, "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err = svc.SetEnrollmentPassword(admin, cid, "second"); err != nil {
+		t.Fatal(err)
+	}
+	if roster, err := s.CourseRoster(ctx, cid); err != nil || len(roster) != 1 {
+		t.Fatal("rotation changed roster")
+	}
+	if err = s.SetSelfEnrollment(ctx, cid, id, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetSelfEnrollment(ctx, cid, id, true, "first"); !errors.Is(err, course.ErrEnrollmentPassword) {
+		t.Fatal(err)
+	}
+	if err = svc.SetEnrollmentPassword(admin, cid, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.SetSelfEnrollment(ctx, cid, id, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.DeleteCourse(ctx, cid); err != nil {
+		t.Fatal(err)
+	}
 	applyFiles(t, db,
+		"0013_enrollment_password.down.sql",
 		"0012_set_names.down.sql",
 		"0011_certificate_cache.down.sql",
 		"0010_resource_secrets.down.sql",
@@ -443,7 +489,7 @@ func TestConcurrentTeamInvitations(t *testing.T) {
 		if err = s.EnsureStudent(ctx, sub, sub); err != nil {
 			t.Fatal(err)
 		}
-		if err = s.SetSelfEnrollment(ctx, c.ID, int64(i+1), true); err != nil {
+		if err = s.SetSelfEnrollment(ctx, c.ID, int64(i+1), true, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -478,7 +524,7 @@ func TestConcurrentTeamInvitations(t *testing.T) {
 	if err = s.UnenrollStudent(ctx, c.ID, teams[0].Invitations[0]); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.SetSelfEnrollment(ctx, c.ID, 1, false); err != nil {
+	if err = s.SetSelfEnrollment(ctx, c.ID, 1, false, ""); err != nil {
 		t.Fatal(err)
 	}
 	teams, err = s.ListTeams(ctx, c.ID)
@@ -504,7 +550,7 @@ func TestTeamLifecycle(t *testing.T) {
 		if err = s.EnsureStudent(ctx, sub, sub); err != nil {
 			t.Fatal(err)
 		}
-		if err = s.SetSelfEnrollment(ctx, c.ID, int64(i+1), true); err != nil {
+		if err = s.SetSelfEnrollment(ctx, c.ID, int64(i+1), true, ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -522,7 +568,7 @@ func TestTeamLifecycle(t *testing.T) {
 	change(0, "add", 2, "forming")
 	change(1, "ready", 0, "forming")
 	change(2, "ready", 0, "pending")
-	if err = s.SetSelfEnrollment(ctx, c.ID, 1, false); !errors.Is(err, course.ErrTeamWithdrawal) {
+	if err = s.SetSelfEnrollment(ctx, c.ID, 1, false, ""); !errors.Is(err, course.ErrTeamWithdrawal) {
 		t.Fatalf("withdraw: %v", err)
 	}
 	change(0, "reject", 0, "forming")
@@ -672,7 +718,7 @@ func TestProvisionerWorkAcrossReplicas(t *testing.T) {
 	if err = svc.EnsureProfile(alice); err != nil {
 		t.Fatal(err)
 	}
-	if err = svc.SetMyEnrollment(alice, c.ID, true); err != nil {
+	if err = svc.SetMyEnrollment(alice, c.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	team, err := svc.CreateTeam(alice, course.CreateTeamInput{CourseID: c.ID, Name: "alpha"})
@@ -725,7 +771,11 @@ func TestUpgradeDemoAllocation(t *testing.T) {
 	db := openDB(t, testpg.Start(ctx, t).ConnURI())
 	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql")
 	a := New(db)
-	c, err := a.CreateCourse(ctx, course.CreateCourseInput{Code: "UP", Title: "Lab", Term: "Spring", AddDropDeadline: time.Now().Add(time.Hour)})
+	// Seed the version 4 schema without relying on today's course columns.
+	var cid int64
+	err := db.QueryRowContext(ctx, `
+ INSERT INTO courses(code,title,term,add_drop_deadline)
+ VALUES ('UP','Lab','Spring',now()+interval '1 hour') RETURNING id`).Scan(&cid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -736,7 +786,7 @@ func TestUpgradeDemoAllocation(t *testing.T) {
  SELECT $1,id,'Team','{"limit":2}' FROM class RETURNING id,resource_class_id
  )
  INSERT INTO resources(resource_set_id,resource_class_id,owner_id,status)
- SELECT id,resource_class_id,7,'{"name":"demo-1","phase":"ready"}' FROM seed`, c.ID)
+ SELECT id,resource_class_id,7,'{"name":"demo-1","phase":"ready"}' FROM seed`, cid)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -749,6 +799,7 @@ func TestUpgradeDemoAllocation(t *testing.T) {
 		"0010_resource_secrets.up.sql",
 		"0011_certificate_cache.up.sql",
 		"0012_set_names.up.sql",
+		"0013_enrollment_password.up.sql",
 	)
 	if set, err := a.GetResourceSet(ctx, 1); err != nil || set.ProvisionerID != 1 {
 		t.Fatal("demo binding changed", set, err)
@@ -830,7 +881,7 @@ func TestRemoveResourceSet(t *testing.T) {
 		if err = svc.EnsureProfile(u); err != nil {
 			t.Fatal(err)
 		}
-		if err = svc.SetMyEnrollment(u, c.ID, true); err != nil {
+		if err = svc.SetMyEnrollment(u, c.ID, true, ""); err != nil {
 			t.Fatal(err)
 		}
 		team, err := svc.CreateTeam(u, course.CreateTeamInput{CourseID: c.ID, Name: name})

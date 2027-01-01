@@ -428,12 +428,30 @@ func (s *Service) MyCourses(ctx context.Context) ([]course.Course, error) {
 	return s.store.StudentCourses(ctx, id)
 }
 
-func (s *Service) SetMyEnrollment(ctx context.Context, courseID int64, enrolled bool) error {
+// EnrollmentPassword is separate from course reads, which are open to students.
+func (s *Service) EnrollmentPassword(ctx context.Context, courseID int64) (string, error) {
+	if err := s.requireCourseManager(ctx, courseID); err != nil {
+		return "", err
+	}
+	return s.store.EnrollmentPassword(ctx, courseID)
+}
+
+func (s *Service) SetEnrollmentPassword(ctx context.Context, courseID int64, password string) error {
+	if err := s.requireCourseManager(ctx, courseID); err != nil {
+		return err
+	}
+	if err := course.ValidateEnrollmentPassword(password); err != nil {
+		return err
+	}
+	return s.store.SetEnrollmentPassword(ctx, courseID, password)
+}
+
+func (s *Service) SetMyEnrollment(ctx context.Context, courseID int64, enrolled bool, password string) error {
 	id, err := s.currentStudent(ctx)
 	if err != nil {
 		return err
 	}
-	return s.store.SetSelfEnrollment(ctx, courseID, id, enrolled)
+	return s.store.SetSelfEnrollment(ctx, courseID, id, enrolled, password)
 }
 
 func (s *Service) CourseRoster(ctx context.Context, courseID int64) ([]course.RosterEntry, error) {

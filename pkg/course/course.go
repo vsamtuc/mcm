@@ -10,19 +10,20 @@ import (
 
 // Course represents a course offering students can enroll in.
 type Course struct {
-	MinTeamSize     int          `json:"min_team_size,omitempty"`
-	TeamPolicy      string       `json:"team_formation_policy,omitempty"`
-	MaxTeamSize     int          `json:"max_team_size,omitempty"`
-	TeamLockDate    *time.Time   `json:"team_lock_date,omitempty"`
-	AddDropDeadline time.Time    `json:"add_drop_deadline"`
-	ID              int64        `json:"id"`
-	Code            string       `json:"code"`
-	Title           string       `json:"title"`
-	Term            string       `json:"term"`
-	Active          bool         `json:"active"`
-	Instructors     []Instructor `json:"instructors"`
-	CreatedAt       time.Time    `json:"created_at"`
-	UpdatedAt       time.Time    `json:"updated_at"`
+	PasswordRequired bool         `json:"password_required"`
+	MinTeamSize      int          `json:"min_team_size,omitempty"`
+	TeamPolicy       string       `json:"team_formation_policy,omitempty"`
+	MaxTeamSize      int          `json:"max_team_size,omitempty"`
+	TeamLockDate     *time.Time   `json:"team_lock_date,omitempty"`
+	AddDropDeadline  time.Time    `json:"add_drop_deadline"`
+	ID               int64        `json:"id"`
+	Code             string       `json:"code"`
+	Title            string       `json:"title"`
+	Term             string       `json:"term"`
+	Active           bool         `json:"active"`
+	Instructors      []Instructor `json:"instructors"`
+	CreatedAt        time.Time    `json:"created_at"`
+	UpdatedAt        time.Time    `json:"updated_at"`
 }
 
 // Instructor links a professor to a course and captures their role.
@@ -33,15 +34,16 @@ type Instructor struct {
 
 // CreateCourseInput captures the fields required to create a course.
 type CreateCourseInput struct {
-	MinTeamSize     *int         `json:"min_team_size,omitempty"`
-	TeamPolicy      string       `json:"team_formation_policy,omitempty"`
-	MaxTeamSize     *int         `json:"max_team_size,omitempty"`
-	TeamLockDate    *time.Time   `json:"team_lock_date,omitempty"`
-	AddDropDeadline time.Time    `json:"add_drop_deadline"`
-	Code            string       `json:"code"`
-	Title           string       `json:"title"`
-	Term            string       `json:"term"`
-	Instructors     []Instructor `json:"instructors"`
+	EnrollmentPassword string       `json:"enrollment_password,omitempty"`
+	MinTeamSize        *int         `json:"min_team_size,omitempty"`
+	TeamPolicy         string       `json:"team_formation_policy,omitempty"`
+	MaxTeamSize        *int         `json:"max_team_size,omitempty"`
+	TeamLockDate       *time.Time   `json:"team_lock_date,omitempty"`
+	AddDropDeadline    time.Time    `json:"add_drop_deadline"`
+	Code               string       `json:"code"`
+	Title              string       `json:"title"`
+	Term               string       `json:"term"`
+	Instructors        []Instructor `json:"instructors"`
 }
 
 // UpdateCourseInput contains fields that can be patched on a course.
@@ -148,6 +150,9 @@ var (
 
 // ValidateCreate ensures the input has minimally acceptable data.
 func ValidateCreate(input CreateCourseInput) error {
+	if err := ValidateEnrollmentPassword(input.EnrollmentPassword); err != nil {
+		return err
+	}
 	if !validPolicy(input.Policy()) {
 		return ErrPolicy
 	}

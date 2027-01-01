@@ -107,8 +107,18 @@ while holding the course lock through the membership change. Closing a
 course preserves enrollments. The dashboard lists managed courses for
 staff and current memberships for students.
 
-Keep eligibility in the service so a course code, email whitelist or external
-vetting service can be introduced later. No such vetting is required today.
+Open enrollment is the default. Primary instructors and administrators can
+set, rotate, reveal or remove a shared course password. PostgreSQL stores
+it as clear text to allow instructors to retrieve and distribute it.
+Ordinary course responses expose only `password_required`. Manager-only
+exports include `spec.enrollment_password` so imports retain the policy.
+Password reveals and course exports use `Cache-Control: no-store`.
+The stores verify the current password
+under the course lock when students enroll. A failed attempt returns 403
+without changing membership or locking the student out. A student who
+withdraws needs the current password to rejoin. Staff roster changes
+and withdrawals bypass password checks. Keycloak login stays independent
+of these course-specific rules.
 
 ### Team membership
 

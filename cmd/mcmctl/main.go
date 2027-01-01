@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/vsamtuc/mcm/internal/version"
+	"github.com/vsamtuc/mcm/pkg/course"
 )
 
 const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
@@ -31,22 +32,23 @@ const usage = `Usage: mcmctl [--url URL] [--json] COMMAND
   health                                       Check API readiness
 
   import FILE|-                                Create from a YAML or JSON manifest
-  course export ID-or-CODE                     Write YAML (global --json for JSON)
+  course export ID-or-CODE                     Includes the enrollment password if set
   provisioner export ID-or-NAME                Admin only, credentials omitted
 
   course list | get ID
   course mine                                  Enrolled courses, managed courses, or all for admins
   course available                             Open courses you can join (students only)
-  course create --code CODE --title TITLE --term TERM --deadline RFC3339
+  course create --code CODE --title TITLE --term TERM --deadline RFC3339 [--password | --password-stdin]
   course update ID [--code CODE] [--title TITLE] [--term TERM] [--deadline RFC3339]
   Course create/update also accept --team-policy student|approval|instructor,
   --min-team-size N, --max-team-size N and --team-lock RFC3339 (none to clear on update)
   course activate ID | course deactivate ID
+  course password ID [--show | --password-stdin | --clear]
   course delete ID --yes
   instructor add COURSE PROFESSOR [primary|assistant]
   instructor remove COURSE PROFESSOR
 
-  enroll COURSE | withdraw COURSE
+  enroll COURSE [--password-stdin] | withdraw COURSE
   roster list COURSE [--unassigned]
   roster add COURSE STUDENT | roster remove COURSE STUDENT
 
@@ -261,11 +263,15 @@ func (c *cli) do(method, path string, input, result any) error {
 	defer resp.Body.Close()
 	if resp.StatusCode/100 != 2 {
 		var msg struct {
+			Code  string `json:"code"`
 			Error string `json:"error"`
 		}
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&msg)
 		if resp.StatusCode == 401 {
 			msg.Error = "sign in with mcmctl login or supply a fresh MCM_TOKEN"
+		}
+		if resp.StatusCode == http.StatusForbidden && msg.Code == course.EnrollmentPasswordCode {
+			return fmt.Errorf("MCM %s %w", resp.Status, course.ErrEnrollmentPassword)
 		}
 		if resp.StatusCode == http.StatusForbidden && path == "/api/me/available-courses" {
 			msg.Error = "course available requires student access. Staff can use mcmctl course mine"

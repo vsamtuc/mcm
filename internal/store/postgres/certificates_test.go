@@ -72,8 +72,8 @@ func exerciseCertificates(t *testing.T, st interface {
 		Code: "CS", Title: "Lab", Term: "Spring", AddDropDeadline: end,
 	})
 	check(err)
-	check(svc.SetMyEnrollment(alice, c.ID, true))
-	check(svc.SetMyEnrollment(bob, c.ID, true))
+	check(svc.SetMyEnrollment(alice, c.ID, true, ""))
+	check(svc.SetMyEnrollment(bob, c.ID, true, ""))
 
 	// Echo back the CSR and sign it with a test key. The live test exercises
 	// actual Kubernetes approval and authentication.

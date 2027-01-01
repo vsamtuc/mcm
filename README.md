@@ -31,7 +31,8 @@ Builds without version information report `devel`.
 ## Reusable course definitions
 
 Start with the [example course](examples/course.yaml) or export an existing
-course to YAML with `mcmctl course export CODE > course.yaml`. Edit the code,
+course to YAML with `mcmctl course export CODE > course.yaml`. **This file
+includes the enrollment password if set.** Edit the code,
 term and deadlines, then run `mcmctl import course.yaml`. See the
 [manifest guide](cmd/mcmctl/README.md#manifests) for JSON, dependencies,
 permissions and separate provisioner definitions.
@@ -92,13 +93,28 @@ manual assignments. Each user needs to sign in once to get a number.
 
 Students can enroll for free or withdraw at `/enroll` while the course
 is active and before its required add/drop deadline. The browser uses UTC.
-Closed courses stay on enrolled students' dashboards. Staff can still adjust
-the roster.
+Primary instructors and admins can require an enrollment password at creation
+or set one later on the course page. The API accepts an optional
+`enrollment_password` on course creation. Course responses expose
+`password_required`. For protected courses, send `{"password":"…"}` in the
+self-enrollment PUT body. A missing or incorrect password returns HTTP 403
+with code `enrollment_password_required`. Withdrawals need no password.
+
+The shared password is stored in clear text in PostgreSQL for distribution
+by primary instructors and admins. Course exports include it automatically.
+Treat database backups and exported manifests as private. Choose a dedicated
+course password and never reuse a personal or Keycloak password.
+
+Changing or removing the password leaves the roster unchanged. Closed courses
+stay on enrolled students' dashboards. Staff can still adjust the roster
+directly without a password.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
 | POST | `/api/courses` | Create with code, title, term and RFC 3339 `add_drop_deadline` |
 | PUT | `/api/courses/{id}` | Change supplied fields, including `active` and `add_drop_deadline` |
+| PUT or DELETE | `/api/courses/{id}/enrollment-password` | Set or rotate with `{"password":"…"}`, or DELETE to remove |
+| POST | `/api/courses/{id}/enrollment-password/reveal` | Reveal the current password as a primary instructor or admin |
 | GET | `/api/me` | Read my username, roles, academic ID if assigned, and dashboard courses |
 | GET | `/api/me/available-courses` | List open courses I can still join |
 | GET | `/api/me/courses` | List my enrollments |
@@ -346,7 +362,7 @@ historical schema fixture from commit `d5c9da7`.
 ## Database migrations
 
 Outside development mode, MCM requires `DATABASE_URL` and a clean schema at
-**version 12**. The application checks this on startup. Run migrations
+**version 13**. The application checks this on startup. Run migrations
 separately using the [Kubernetes job](deploy/kustomize/README.md) or an
 installed golang-migrate CLI against the intended database.
 
@@ -391,6 +407,9 @@ at ID 1 and no demo sets using Null.
 Migration 0008 adds membership ownership and named set and grant bindings.
 Existing grants have no dependencies. Before downgrading, remove dependent
 sets and release student and membership demo grants.
+
+Migration 0013 adds an optional clear-text enrollment password. Existing
+courses keep their previous scheduling rules.
 
 Migration 0012 adds optional resource set names unique within each course.
 

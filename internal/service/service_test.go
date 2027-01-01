@@ -390,7 +390,7 @@ func TestResourceOwnerScope(t *testing.T) {
 	}
 	st.SeedStudent(42, "teammate", "Bob")
 	peer := auth.WithUser(context.Background(), auth.User{Subject: "teammate", Roles: []string{"student"}})
-	if err = svc.SetMyEnrollment(peer, c.ID, true); err != nil {
+	if err = svc.SetMyEnrollment(peer, c.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = svc.TeamAddMember(ctx, team.ID, 42); err != nil {
@@ -451,7 +451,9 @@ func (s *stubStore) StudentTeamIDs(ctx context.Context, courseID, studentID int6
 func (s *stubStore) EnsureProfessor(context.Context, string, string) error { return nil }
 func (s *stubStore) EnsureStudent(context.Context, string, string) error   { return nil }
 
-func (*stubStore) SetSelfEnrollment(context.Context, int64, int64, bool) error {
+func (*stubStore) EnrollmentPassword(context.Context, int64) (string, error)  { panic("unexpected") }
+func (*stubStore) SetEnrollmentPassword(context.Context, int64, string) error { panic("unexpected") }
+func (*stubStore) SetSelfEnrollment(context.Context, int64, int64, bool, string) error {
 	panic("unexpected enrollment")
 }
 func (*stubStore) CourseRoster(context.Context, int64) ([]course.RosterEntry, error) {
@@ -491,7 +493,7 @@ func TestDriverFailureRetainsOwnership(t *testing.T) {
 	}
 	st.SeedStudent(1, "alice", "Alice")
 	alice := auth.WithUser(ctx, auth.User{Subject: "alice", Roles: []string{"student"}})
-	if err = svc.SetMyEnrollment(alice, c.ID, true); err != nil {
+	if err = svc.SetMyEnrollment(alice, c.ID, true, ""); err != nil {
 		t.Fatal(err)
 	}
 	team, err := svc.CreateTeam(alice, course.CreateTeamInput{CourseID: c.ID, Name: "alpha"})

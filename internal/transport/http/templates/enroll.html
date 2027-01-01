@@ -16,6 +16,12 @@
   {{range .Available}}
     <form method="post" action="/enroll/{{.ID}}/join" class="flex flex-wrap justify-between items-center gap-4 rounded-box bg-base-100 p-5 shadow-sm">
       {{template "summary" .}}
+      {{if .PasswordRequired}}
+      <label>Enrollment password
+        <input class="input input-bordered" type="password" name="password" required autocomplete="off">
+        {{if eq $.Retry .ID}}<span role="alert" class="text-error">Check the current password and try again.</span>{{end}}
+      </label>
+      {{end}}
       <button class="btn btn-primary">Enroll</button>
     </form>
   {{else}}<p>No other courses are open for enrollment.</p>{{end}}

@@ -45,7 +45,9 @@ type Service interface {
 	ListStudents(ctx context.Context) ([]course.Student, error)
 	ManagedCourses(ctx context.Context) ([]course.Course, error)
 	MyCourses(ctx context.Context) ([]course.Course, error)
-	SetMyEnrollment(ctx context.Context, courseID int64, enrolled bool) error
+	EnrollmentPassword(ctx context.Context, courseID int64) (string, error)
+	SetEnrollmentPassword(ctx context.Context, courseID int64, password string) error
+	SetMyEnrollment(ctx context.Context, courseID int64, enrolled bool, password string) error
 	CourseRoster(ctx context.Context, courseID int64) ([]course.RosterEntry, error)
 	StudentCourses(ctx context.Context, studentID int64) ([]course.Course, error)
 	EnrollStudentInCourse(ctx context.Context, courseID int64, studentID int64) (course.Course, error)

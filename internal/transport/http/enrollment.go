@@ -1,7 +1,10 @@
 package http
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strconv"
@@ -103,6 +106,11 @@ func registerEnrollmentRoutes(mux *http.ServeMux, h *coursePageHandler) {
 	for _, pattern := range []string{"GET /api/courses/{id}/students", "PUT /api/courses/{id}/students/{student}", "DELETE /api/courses/{id}/students/{student}", "POST /courses/{id}/students/add", "POST /courses/{id}/students/remove"} {
 		mux.HandleFunc(pattern, withCourseID(h.roster))
 	}
+	for _, pattern := range []string{"PUT /api/courses/{id}/enrollment-password", "DELETE /api/courses/{id}/enrollment-password", "POST /courses/{id}/enrollment-password"} {
+		mux.HandleFunc(pattern, withCourseID(h.password))
+	}
+	mux.HandleFunc("POST /api/courses/{id}/enrollment-password/reveal", withCourseID(h.revealPassword))
+	mux.HandleFunc("POST /courses/{id}/enrollment-password/reveal", withCourseID(h.revealPassword))
 	mux.HandleFunc("GET /courses/{id}", withCourseID(h.detail))
 	mux.HandleFunc("POST /courses/{id}", withCourseID(h.edit))
 }
@@ -121,9 +129,90 @@ func withPositiveID(kind string, next func(http.ResponseWriter, *http.Request, i
 	}
 }
 
+func (h *coursePageHandler) revealPassword(w http.ResponseWriter, r *http.Request, id int64) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+	password, err := h.service.EnrollmentPassword(r.Context(), id)
+	if err != nil {
+		handleCourseError(w, err)
+		return
+	}
+	if password == "" {
+		writeError(w, 404, "no enrollment password set")
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, "/api/") {
+		writeJSON(w, 200, map[string]string{"password": password})
+		return
+	}
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprintln(w, password)
+}
+
+func readPassword(w http.ResponseWriter, r *http.Request) (string, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	if r.Method == http.MethodPost {
+		if err := r.ParseForm(); err != nil {
+			return "", errors.New("invalid password form")
+		}
+		return r.PostFormValue("password"), nil
+	}
+	var body struct {
+		Password string `json:"password"`
+	}
+	if r.ContentLength != 0 {
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if dec.Decode(&body) != nil || dec.Decode(new(any)) != io.EOF {
+			return "", errors.New("expected a password object")
+		}
+	}
+	return body.Password, nil
+}
+
+func (h *coursePageHandler) password(w http.ResponseWriter, r *http.Request, id int64) {
+	password, err := readPassword(w, r)
+	clear := r.Method == http.MethodDelete || (r.Method == http.MethodPost && r.PostFormValue("clear") == "yes")
+	if clear {
+		password = ""
+	} else if err == nil && password == "" {
+		err = errors.New("enter an enrollment password")
+	}
+	if err == nil {
+		err = h.service.SetEnrollmentPassword(r.Context(), id, password)
+	}
+	if r.Method == http.MethodPost {
+		if err != nil {
+			h.renderDetail(w, r, id, err.Error())
+			return
+		}
+		http.Redirect(w, r, fmt.Sprintf("/courses/%d", id), http.StatusSeeOther)
+		return
+	}
+	if err != nil {
+		handleCourseError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *coursePageHandler) selfEnrollment(w http.ResponseWriter, r *http.Request, id int64) {
 	join := r.Method == http.MethodPut || strings.HasSuffix(r.Pattern, "/join")
-	if err := h.service.SetMyEnrollment(r.Context(), id, join); err != nil {
+	var password string
+	if join {
+		var err error
+		password, err = readPassword(w, r)
+		if err != nil {
+			handleCourseError(w, err)
+			return
+		}
+	}
+	if err := h.service.SetMyEnrollment(r.Context(), id, join, password); err != nil {
+		if r.Method == http.MethodPost && errors.Is(err, course.ErrEnrollmentPassword) {
+			http.Redirect(w, r, fmt.Sprintf("/enroll?retry=%d", id), http.StatusSeeOther)
+			return
+		}
 		handleCourseError(w, err)
 		return
 	}
@@ -194,6 +283,7 @@ func (h *coursePageHandler) roster(w http.ResponseWriter, r *http.Request, id in
 
 type enrollmentData struct {
 	indexPageData
+	Retry     int64
 	Available []course.Course
 	Now       time.Time
 }
@@ -204,6 +294,7 @@ func (h *enrollPageHandler) renderEnrollment(w http.ResponseWriter, r *http.Requ
 		handleCourseError(w, err)
 		return
 	}
+	page.Retry, _ = strconv.ParseInt(r.URL.Query().Get("retry"), 10, 64)
 	data.Courses = page.Courses
 	page.indexPageData = data
 	renderTemplate(w, "enroll", page)

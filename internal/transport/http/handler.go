@@ -416,7 +416,10 @@ func (h *coursePageHandler) createCourse(w http.ResponseWriter, r *http.Request)
 		h.renderCourses(w, r, err.Error())
 		return
 	}
-	input := course.CreateCourseInput{TeamPolicy: fields.TeamPolicy, MinTeamSize: fields.MinTeamSize, MaxTeamSize: fields.MaxTeamSize, TeamLockDate: fields.TeamLockDate, AddDropDeadline: deadline,
+	input := course.CreateCourseInput{
+		EnrollmentPassword: r.PostFormValue("enrollment_password"),
+		TeamPolicy:         fields.TeamPolicy, MinTeamSize: fields.MinTeamSize, MaxTeamSize: fields.MaxTeamSize,
+		TeamLockDate: fields.TeamLockDate, AddDropDeadline: deadline,
 		Code:  strings.TrimSpace(r.FormValue("code")),
 		Title: strings.TrimSpace(r.FormValue("title")),
 		Term:  strings.TrimSpace(r.FormValue("term")),
@@ -688,6 +691,11 @@ func handleCourseError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, err.Error())
 	case errors.Is(err, course.ErrUnauthenticated):
 		writeError(w, http.StatusUnauthorized, err.Error())
+	case errors.Is(err, course.ErrEnrollmentPassword):
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"code":  course.EnrollmentPasswordCode,
+			"error": err.Error(),
+		})
 	case errors.Is(err, course.ErrForbidden):
 		writeError(w, http.StatusForbidden, err.Error())
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):

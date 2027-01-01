@@ -32,7 +32,9 @@ func New(db *sql.DB) *Store {
 
 var _ store.Store = (*Store)(nil)
 
-const courseColumns = `id, code, title, term, active, created_at, updated_at, add_drop_deadline, max_team_size, team_lock_date,min_team_size,team_formation_policy`
+const courseColumns = `id, code, title, term, active, created_at, updated_at,
+ add_drop_deadline, max_team_size, team_lock_date, min_team_size, team_formation_policy,
+ enrollment_password <> ''`
 
 func (s *Store) ListCourses(ctx context.Context) ([]course.Course, error) {
 	return s.queryCourses(ctx, "ORDER BY id")
@@ -108,10 +110,10 @@ func (s *Store) ImportCourse(ctx context.Context, input course.CreateCourseInput
 	var createdID int64
 	err = tx.QueryRowContext(ctx, `
         INSERT INTO courses (code, title, term, add_drop_deadline, max_team_size,
-                             team_lock_date, min_team_size, team_formation_policy, active)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+                             team_lock_date, min_team_size, team_formation_policy, active, enrollment_password)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
 		input.Code, input.Title, input.Term, input.AddDropDeadline, input.TeamSize(),
-		input.TeamLockDate, input.Minimum(), input.Policy(), active,
+		input.TeamLockDate, input.Minimum(), input.Policy(), active, input.EnrollmentPassword,
 	).Scan(&createdID)
 	if err != nil {
 		return course.Course{}, mapPgError(err)
@@ -355,7 +357,7 @@ func (s *Store) EnrollStudent(ctx context.Context, courseID int64, studentID int
 }
 
 func (s *Store) UnenrollStudent(ctx context.Context, courseID int64, studentID int64) error {
-	return s.setEnrollment(ctx, courseID, studentID, false, false)
+	return s.setEnrollment(ctx, courseID, studentID, false, false, "")
 }
 
 // Resource store delegation
@@ -468,7 +470,10 @@ func insertInstructors(ctx context.Context, tx *sql.Tx, courseID int64, instruct
 
 func scanCourse(scanner interface{ Scan(dest ...any) error }) (course.Course, error) {
 	var c course.Course
-	if err := scanner.Scan(&c.ID, &c.Code, &c.Title, &c.Term, &c.Active, &c.CreatedAt, &c.UpdatedAt, &c.AddDropDeadline, &c.MaxTeamSize, &c.TeamLockDate, &c.MinTeamSize, &c.TeamPolicy); err != nil {
+	if err := scanner.Scan(
+		&c.ID, &c.Code, &c.Title, &c.Term, &c.Active, &c.CreatedAt, &c.UpdatedAt,
+		&c.AddDropDeadline, &c.MaxTeamSize, &c.TeamLockDate, &c.MinTeamSize, &c.TeamPolicy, &c.PasswordRequired,
+	); err != nil {
 		return course.Course{}, err
 	}
 	return c, nil
@@ -598,13 +603,33 @@ func (s *Store) CourseRoster(ctx context.Context, courseID int64) ([]course.Rost
 	return roster, rows.Err()
 }
 
-// Hold the course lock across the window check and membership change so that
-// concurrent course edits cannot close enrollment between the two operations.
-func (s *Store) SetSelfEnrollment(ctx context.Context, courseID, studentID int64, enrolled bool) error {
-	return s.setEnrollment(ctx, courseID, studentID, enrolled, true)
+func (s *Store) EnrollmentPassword(ctx context.Context, id int64) (string, error) {
+	var password string
+	err := s.db.QueryRowContext(ctx, `SELECT enrollment_password FROM courses WHERE id=$1`, id).Scan(&password)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", course.ErrNotFound
+	}
+	return password, err
 }
 
-func (s *Store) setEnrollment(ctx context.Context, courseID, studentID int64, enrolled, self bool) error {
+func (s *Store) SetEnrollmentPassword(ctx context.Context, id int64, password string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE courses SET enrollment_password=$1, updated_at=now() WHERE id=$2`, password, id)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err == nil && n == 0 {
+		return course.ErrNotFound
+	}
+	return err
+}
+
+// Hold the course lock across enrollment checks and the membership change.
+func (s *Store) SetSelfEnrollment(ctx context.Context, courseID, studentID int64, enrolled bool, password string) error {
+	return s.setEnrollment(ctx, courseID, studentID, enrolled, true, password)
+}
+
+func (s *Store) setEnrollment(ctx context.Context, courseID, studentID int64, enrolled, self bool, password string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -619,6 +644,16 @@ func (s *Store) setEnrollment(ctx context.Context, courseID, studentID int64, en
 	}
 	if self && !c.EnrollmentOpen(time.Now()) {
 		return course.ErrEnrollmentClosed
+	}
+	if self && enrolled && c.PasswordRequired {
+		var current string
+		err = tx.QueryRowContext(ctx, `SELECT enrollment_password FROM courses WHERE id=$1`, courseID).Scan(&current)
+		if err != nil {
+			return err
+		}
+		if err = course.CheckEnrollmentPassword(current, password); err != nil {
+			return err
+		}
 	}
 	query := `DELETE FROM course_enrollments WHERE course_id=$1 AND student_id=$2`
 	if enrolled {

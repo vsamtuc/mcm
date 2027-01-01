@@ -31,6 +31,9 @@ func TestCourseEnrollmentWorkflow(t *testing.T) {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		result := w.Body.String()
+		if (strings.HasSuffix(path, "/reveal") || strings.HasPrefix(path, "/api/manifests/courses/")) && w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatal("private response allows caching")
+		}
 		if w.Code != status || strings.Contains(result, "template rendering error") {
 			t.Fatalf("%s %s got %d want %d %s", method, path, w.Code, status, result)
 		}
@@ -87,6 +90,50 @@ func TestCourseEnrollmentWorkflow(t *testing.T) {
 	request(student, "GET", "/api/me/courses", "", 200, "[]")
 	request(prof, "GET", "/courses/1", "", 200, "Students (0)")
 	request(student, "PUT", "/api/me/courses/999", "", 404)
+
+	const policy = "/api/courses/1/enrollment-password"
+	const join = "/api/me/courses/1"
+	request(student, "PUT", policy, `{"password":"grape"}`, 403)
+	request(other, "PUT", policy, `{"password":"grape"}`, 403)
+	request(prof, "PUT", policy, `{"password":""}`, 400)
+	request(prof, "PUT", policy, `{"password":"grape"}`, 204)
+	request(student, "GET", "/enroll", "", 200, `type="password"`)
+	request(student, "POST", policy+"/reveal", "", 403)
+	request(other, "POST", policy+"/reveal", "", 403)
+	request(other, "GET", "/api/manifests/courses/CS101", "", 404)
+	request(student, "GET", "/api/manifests/courses/CS101", "", 403)
+	request(prof, "GET", "/api/manifests/courses/CS101", "", 200, `"enrollment_password":"grape"`)
+	request(admin, "POST", policy+"/reveal", "", 200, `"password":"grape"`)
+	request(prof, "POST", "/courses/1/enrollment-password/reveal", "", 200, "grape")
+	if strings.Contains(request(prof, "GET", "/courses/1", "", 200, "Show enrollment password"), "grape") {
+		t.Fatal("password in page source")
+	}
+	request(student, "PUT", join, "", 403, "password")
+	request(student, "PUT", join, `{"password":"wrong"}`, 403)
+	request(student, "POST", "/enroll/1/join", "password=wrong", 303)
+	request(student, "GET", "/enroll?retry=1", "", 200, "try again")
+	request(prof, "GET", "/courses/1", "", 200, "Students (0)", "Remove password")
+	for _, path := range []string{"/api/me/available-courses", "/api/courses/1", "/enroll"} {
+		body := request(student, "GET", path, "", 200)
+		if strings.Contains(body, "grape") {
+			t.Fatal("exposed password")
+		}
+	}
+	request(student, "POST", "/enroll/1/join", "password=grape", 303)
+	request(prof, "POST", "/courses/1/enrollment-password", "password=plum", 303)
+	request(student, "GET", "/api/me/courses", "", 200, "CS101", `"password_required":true`)
+	request(student, "DELETE", join, "", 204)
+	request(student, "PUT", join, `{"password":"grape"}`, 403)
+	request(student, "PUT", join, `{"password":"plum"}`, 204)
+	request(student, "DELETE", join, "", 204)
+	request(prof, "POST", "/courses/1/students/add", "username=Alice", 303)
+	request(prof, "GET", "/courses/1", "", 200, "Students (1)")
+	request(student, "DELETE", join, "", 204)
+	request(other, "DELETE", policy, "", 403)
+	request(admin, "DELETE", policy, "", 204)
+	request(prof, "POST", policy+"/reveal", "", 404)
+	request(student, "PUT", join, "", 204)
+	request(student, "GET", "/api/me/courses", "", 200, `"password_required":false`)
 	r := httptest.NewRequest("POST", "/enroll/1/join", nil)
 	r.Header.Set("Sec-Fetch-Site", "cross-site")
 	w := httptest.NewRecorder()

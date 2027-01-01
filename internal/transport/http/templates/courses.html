@@ -14,6 +14,9 @@
   <form method="post" action="/courses" class="bg-base-100 rounded-box p-6 space-y-4 shadow-sm">
     <h2 class="text-xl font-semibold">Create course</h2>
     {{template "fields"}}
+    <label class="block">Enrollment password (optional)
+      <input class="input input-bordered block" type="password" name="enrollment_password" autocomplete="new-password">
+    </label>
     <button class="btn btn-primary">Create course</button>
   </form>
 </section>
@@ -55,6 +58,27 @@
     </label>
     <button class="btn btn-primary">Save changes</button>
   </form>
+  <form method="post" action="/courses/{{.Course.ID}}/enrollment-password" class="bg-base-100 rounded-box p-6 space-y-4 shadow-sm">
+    <h2 class="text-xl font-semibold">Enrollment password</h2>
+    {{if .Course.PasswordRequired}}
+    <p>Required for new enrollments. Changing the password keeps the current roster.</p>
+    {{else}}
+    <p>Enrollment is open without a password during the add/drop window.</p>
+    {{end}}
+    <label>New password
+      <input type="password" class="input input-bordered" name="password" autocomplete="new-password" required>
+    </label>
+    <button class="btn">{{if .Course.PasswordRequired}}Change{{else}}Set{{end}} password</button>
+    {{if .Course.PasswordRequired}}
+    <button class="btn btn-outline" name="clear" value="yes" formnovalidate>Remove password</button>
+    <p class="text-sm">Course exports include the current password. Keep exported files private.</p>
+    {{end}}
+  </form>
+  {{if .Course.PasswordRequired}}
+  <form method="post" target="_blank" rel="noopener" action="/courses/{{.Course.ID}}/enrollment-password/reveal">
+    <button class="btn btn-outline">Show enrollment password in a new tab</button>
+  </form>
+  {{end}}
   <div class="bg-base-100 rounded-box p-6 space-y-4 shadow-sm">
     <h2 class="text-xl font-semibold">Students ({{len .Roster}})</h2>
     {{range .Roster}}

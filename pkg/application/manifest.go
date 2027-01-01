@@ -21,18 +21,19 @@ type ProvisionerManifest struct {
 }
 
 type CourseSpec struct {
-	Code         string             `json:"code"`
-	Title        string             `json:"title"`
-	Term         string             `json:"term"`
-	Active       *bool              `json:"active,omitempty"`
-	Deadline     time.Time          `json:"add_drop_deadline"`
-	TeamPolicy   string             `json:"team_formation_policy,omitempty" jsonschema:"enum=student,enum=approval,enum=instructor"`
-	MinTeamSize  *int               `json:"min_team_size,omitempty" jsonschema:"minimum=1"`
-	MaxTeamSize  *int               `json:"max_team_size,omitempty" jsonschema:"minimum=1"`
-	TeamLockDate *time.Time         `json:"team_lock_date,omitempty"`
-	Instructors  map[string]string  `json:"instructors,omitempty"`
-	Defaults     map[string]string  `json:"default_provisioners,omitempty"`
-	Sets         map[string]SetSpec `json:"resource_sets,omitempty"`
+	EnrollmentPassword string             `json:"enrollment_password,omitempty"`
+	Code               string             `json:"code"`
+	Title              string             `json:"title"`
+	Term               string             `json:"term"`
+	Active             *bool              `json:"active,omitempty"`
+	Deadline           time.Time          `json:"add_drop_deadline"`
+	TeamPolicy         string             `json:"team_formation_policy,omitempty" jsonschema:"enum=student,enum=approval,enum=instructor"`
+	MinTeamSize        *int               `json:"min_team_size,omitempty" jsonschema:"minimum=1"`
+	MaxTeamSize        *int               `json:"max_team_size,omitempty" jsonschema:"minimum=1"`
+	TeamLockDate       *time.Time         `json:"team_lock_date,omitempty"`
+	Instructors        map[string]string  `json:"instructors,omitempty"`
+	Defaults           map[string]string  `json:"default_provisioners,omitempty"`
+	Sets               map[string]SetSpec `json:"resource_sets,omitempty"`
 }
 
 type SetSpec struct {

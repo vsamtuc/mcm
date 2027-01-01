@@ -194,13 +194,11 @@ func (c *cli) command(a []string) error {
 		}
 	case "course":
 		return c.courses(a[1:])
-	case "enroll", "withdraw":
+	case "enroll":
+		return c.enroll(a[1:])
+	case "withdraw":
 		if len(a) == 2 && number(a[1]) {
-			method := "PUT"
-			if a[0] == "withdraw" {
-				method = "DELETE"
-			}
-			return c.request(method, "/api/me/courses/"+a[1], nil, nil)
+			return c.request("DELETE", "/api/me/courses/"+a[1], nil, nil)
 		}
 	case "roster", "instructor":
 		if len(a) < 3 || !number(a[2]) {
@@ -288,6 +286,8 @@ func (c *cli) courses(a []string) error {
 	}
 	path := root + "/" + a[1]
 	switch a[0] {
+	case "password":
+		return c.changePassword(path, a[2:])
 	case "delete":
 		if len(a) != 3 || a[2] != "--yes" {
 			return errors.New("course deletion removes enrollments and teams, append --yes to confirm")
@@ -312,6 +312,11 @@ func (c *cli) courseFields(method, path string, args []string) error {
 	f.SetOutput(io.Discard)
 	for _, key := range []string{"code", "title", "term", "deadline"} {
 		f.String(key, "", key)
+	}
+	var prompt, stdin bool
+	if method == "POST" {
+		f.BoolVar(&prompt, "password", false, "prompt for enrollment password")
+		f.BoolVar(&stdin, "password-stdin", false, "read enrollment password from standard input")
 	}
 	minimum := f.Int("min-team-size", 0, "Minimum students per team")
 	policy := f.String("team-policy", "", "student, approval or instructor")
@@ -370,6 +375,18 @@ func (c *cli) courseFields(method, path string, args []string) error {
 		delete(fields, "deadline")
 		fields["add_drop_deadline"] = raw
 	}
+	delete(fields, "password")
+	delete(fields, "password-stdin")
+	if prompt && stdin {
+		return errors.New("choose --password or --password-stdin")
+	}
+	if prompt || stdin {
+		password, err := c.readPassword(stdin)
+		if err != nil {
+			return err
+		}
+		fields["enrollment_password"] = password
+	}
 	return c.request(method, path, fields, &course.Course{})
 }
 
@@ -379,7 +396,7 @@ func (c *cli) print(value any) error {
 	}
 	w := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	courses := func(items []course.Course) {
-		fmt.Fprintln(w, "ID\tCODE\tTITLE\tTERM\tSTATUS\tADD/DROP (UTC)\tPOLICY\tTEAM SIZE\tTEAM LOCK (UTC)\tINSTRUCTORS")
+		fmt.Fprintln(w, "ID\tCODE\tTITLE\tTERM\tSTATUS\tPASSWORD\tADD/DROP (UTC)\tPOLICY\tTEAM SIZE\tTEAM LOCK (UTC)\tINSTRUCTORS")
 		for _, item := range items {
 			status := "inactive"
 			if item.Active {
@@ -393,7 +410,14 @@ func (c *cli) print(value any) error {
 			if item.TeamLockDate != nil {
 				lock = item.TeamLockDate.UTC().Format(time.RFC3339)
 			}
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%d-%d\t%s\t%s\n", item.ID, clean(item.Code), clean(item.Title), clean(item.Term), status, item.AddDropDeadline.UTC().Format(time.RFC3339), item.TeamPolicy, item.MinTeamSize, item.MaxTeamSize, lock, strings.Join(instructors, ", "))
+			password := "-"
+			if item.PasswordRequired {
+				password = "required"
+			}
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d-%d\t%s\t%s\n",
+				item.ID, clean(item.Code), clean(item.Title), clean(item.Term), status, password,
+				item.AddDropDeadline.UTC().Format(time.RFC3339), item.TeamPolicy,
+				item.MinTeamSize, item.MaxTeamSize, lock, strings.Join(instructors, ", "))
 		}
 	}
 	switch v := value.(type) {

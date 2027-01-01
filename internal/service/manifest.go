@@ -37,7 +37,8 @@ func (s *Service) ImportCourse(ctx context.Context, spec application.CourseSpec)
 		return course.Course{}, course.ErrForbidden
 	}
 	in := course.CreateCourseInput{
-		Code: spec.Code, Title: spec.Title, Term: spec.Term, AddDropDeadline: spec.Deadline,
+		EnrollmentPassword: spec.EnrollmentPassword,
+		Code:               spec.Code, Title: spec.Title, Term: spec.Term, AddDropDeadline: spec.Deadline,
 		MinTeamSize: spec.MinTeamSize, MaxTeamSize: spec.MaxTeamSize, TeamPolicy: spec.TeamPolicy, TeamLockDate: spec.TeamLockDate,
 	}
 	if err := course.ValidateCreate(in); err != nil {
@@ -186,8 +187,13 @@ func (s *Service) ExportCourse(ctx context.Context, ref string) (application.Cou
 		if err != nil {
 			return out, err
 		}
+		password, err := s.EnrollmentPassword(ctx, c.ID)
+		if err != nil {
+			return out, err
+		}
 		spec := application.CourseSpec{
-			Code: c.Code, Title: c.Title, Term: c.Term, Active: &c.Active, Deadline: c.AddDropDeadline,
+			EnrollmentPassword: password,
+			Code:               c.Code, Title: c.Title, Term: c.Term, Active: &c.Active, Deadline: c.AddDropDeadline,
 			TeamPolicy: c.TeamPolicy, MinTeamSize: &c.MinTeamSize, MaxTeamSize: &c.MaxTeamSize,
 			TeamLockDate: c.TeamLockDate, Instructors: map[string]string{},
 		}

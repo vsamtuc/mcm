@@ -15,6 +15,7 @@ import (
 
 // Store is an in-memory implementation of store.Store for local development.
 type Store struct {
+	passwords         map[int64]string
 	busy              sync.Map
 	mu                sync.RWMutex
 	nextCourseID      int64
@@ -33,6 +34,7 @@ type Store struct {
 // New creates an empty memory store instance.
 func New() *Store {
 	return &Store{
+		passwords:         make(map[int64]string),
 		nextCourseID:      1,
 		nextProfessorID:   1,
 		nextStudentID:     1,
@@ -93,11 +95,12 @@ func (s *Store) ImportCourse(ctx context.Context, input course.CreateCourseInput
 	s.nextCourseID++
 	now := time.Now()
 	c := course.Course{
-		ID:     id,
-		Code:   input.Code,
-		Title:  input.Title,
-		Term:   input.Term,
-		Active: active, AddDropDeadline: input.AddDropDeadline,
+		ID:               id,
+		Code:             input.Code,
+		Title:            input.Title,
+		Term:             input.Term,
+		PasswordRequired: input.EnrollmentPassword != "",
+		Active:           active, AddDropDeadline: input.AddDropDeadline,
 		MinTeamSize: input.Minimum(), TeamPolicy: input.Policy(), MaxTeamSize: input.TeamSize(), TeamLockDate: input.TeamLockDate,
 		Instructors: append([]course.Instructor(nil), input.Instructors...),
 		CreatedAt:   now,
@@ -115,6 +118,7 @@ func (s *Store) ImportCourse(ctx context.Context, input course.CreateCourseInput
 		return course.Course{}, err
 	}
 	s.courses[id] = c
+	s.passwords[id] = input.EnrollmentPassword
 	return c, nil
 }
 
@@ -215,6 +219,7 @@ func (s *Store) DeleteCourse(ctx context.Context, id int64) error {
 		}
 	}
 	s.resources.mu.Unlock()
+	delete(s.passwords, id)
 	delete(s.courses, id)
 	delete(s.enrollments, id)
 	for tid, t := range s.teams {
@@ -554,7 +559,33 @@ func (s *Store) CourseRoster(ctx context.Context, courseID int64) ([]course.Rost
 	return roster, ctx.Err()
 }
 
-func (s *Store) SetSelfEnrollment(ctx context.Context, courseID, studentID int64, enrolled bool) error {
+func (s *Store) EnrollmentPassword(ctx context.Context, id int64) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, ok := s.courses[id]; !ok {
+		return "", course.ErrNotFound
+	}
+	return s.passwords[id], ctx.Err()
+}
+
+func (s *Store) SetEnrollmentPassword(ctx context.Context, id int64, password string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.courses[id]
+	if !ok {
+		return course.ErrNotFound
+	}
+	c.PasswordRequired = password != ""
+	c.UpdatedAt = time.Now()
+	s.courses[id] = c
+	s.passwords[id] = password
+	return nil
+}
+
+func (s *Store) SetSelfEnrollment(ctx context.Context, courseID, studentID int64, enrolled bool, password string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -573,6 +604,9 @@ func (s *Store) SetSelfEnrollment(ctx context.Context, courseID, studentID int64
 		}
 		delete(s.enrollments[courseID], studentID)
 		return nil
+	}
+	if err := course.CheckEnrollmentPassword(s.passwords[courseID], password); err != nil {
+		return err
 	}
 	if _, exists := s.enrollments[courseID][studentID]; exists {
 		return nil

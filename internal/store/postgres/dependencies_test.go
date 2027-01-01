@@ -70,7 +70,7 @@ func exerciseDependencies(t *testing.T, st interface {
 	student := func(n int) context.Context {
 		u := auth.WithUser(ctx, auth.User{Subject: fmt.Sprintf("00000000-0000-0000-0000-%012d", n), Username: fmt.Sprint("student", n), Roles: []string{"student"}})
 		check(svc.EnsureProfile(u))
-		check(svc.SetMyEnrollment(u, cid, true))
+		check(svc.SetMyEnrollment(u, cid, true, ""))
 		return u
 	}
 	alice, bob := student(1), student(2)
@@ -301,7 +301,7 @@ func exerciseDependencies(t *testing.T, st interface {
 	process(a.ID)
 	a = acquire(alice, account)
 	process(a.ID)
-	check(svc.SetMyEnrollment(alice, cid, false))
+	check(svc.SetMyEnrollment(alice, cid, false, ""))
 	if get(a.ID).Phase != resource.Deleting {
 		t.Fatal("personal grant survived withdrawal")
 	}
@@ -315,7 +315,7 @@ func exerciseDependencies(t *testing.T, st interface {
 	// An inactive course keeps existing grants. The explicit bulk operation
 	// must include all owners and reject stale confirmations atomically.
 	other := newCourse("ISOLATED")
-	check(svc.SetMyEnrollment(bob, other, true))
+	check(svc.SetMyEnrollment(bob, other, true, ""))
 	isolated, err := svc.CreateResourceSet(admin, other, "", 1, 0, personal, nil, nil, nil)
 	check(err)
 	untouched, err := svc.AcquireGrant(bob, other, isolated.ID)
