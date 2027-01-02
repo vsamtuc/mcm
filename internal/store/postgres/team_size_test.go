@@ -3,8 +3,6 @@ package postgres
 import (
 	"errors"
 	"fmt"
-	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -24,26 +22,6 @@ func TestTeamSizeOverrides(t *testing.T) {
 		db := openDB(t, testpg.Start(t.Context(), t).ConnURI())
 		applyMigrations(t, db)
 		exerciseTeamSizes(t, New(db))
-		down, err := os.ReadFile("../../../db/migrations/0015_team_size_overrides.down.sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = db.Exec(string(down)); err == nil || !strings.Contains(err.Error(), "Clear team size overrides") {
-			t.Fatalf("expected downgrade to reject current overrides, got %v", err)
-		}
-		if _, err = db.Exec("UPDATE teams SET max_team_size=NULL WHERE status='finalized'"); err != nil {
-			t.Fatal(err)
-		}
-		applyFiles(t, db, "0015_team_size_overrides.down.sql", "0015_team_size_overrides.up.sql")
-		teams, err := New(db).ListTeams(t.Context(), 1)
-		if err != nil || len(teams) != 2 {
-			t.Fatal("migrated teams", teams, err)
-		}
-		for _, team := range teams {
-			if team.MinTeamSize != nil || team.MaxTeamSize != nil {
-				t.Fatalf("expected inheritance after migration: %+v", team)
-			}
-		}
 	})
 }
 

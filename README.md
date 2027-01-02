@@ -384,8 +384,8 @@ For a live deployment, see the [course lifecycle test](tests/e2e/README.md)
 for account setup, `make test-e2e` and cleanup instructions.
 
 `bash scripts/dev.sh` also formats Go files before running vet and the full
-race suite. The PostgreSQL tests use disposable databases, including a
-historical schema fixture from commit `d5c9da7`.
+race suite. The PostgreSQL tests use disposable databases and cover fresh
+installation, removal of an empty baseline and reinstallation.
 
 ## Database migrations
 
@@ -395,72 +395,26 @@ separately using the [Kubernetes job](deploy/kustomize/README.md) or an
 installed golang-migrate CLI against the intended database.
 
 ```sh
-migrate -path db/migrations -database "$DATABASE_URL" version
 migrate -path db/migrations -database "$DATABASE_URL" up
+migrate -path db/migrations -database "$DATABASE_URL" version
 ```
 
-Back up existing databases before upgrading. Several versions of the initial
-SQL circulated under version 1. Migration 0002 supports both the checked-in
-schema and the earlier layout with `full_name` and no resource tables.
-It preserves legacy email and team audit data, uses existing names as
-usernames, and initializes missing course timestamps from creation time.
-Existing courses without an active flag become active. Check these values
-before opening enrollment.
+[Migration 0015](db/migrations/0015_initial_schema.up.sql) is the consolidated
+baseline for 0.2.0 development. A new database starts directly at version 15,
+including the Null and demo provisioners. A clean database already at 15
+needs no changes. Running `up` again reports `no change`.
 
-Migration 0003 preserves existing deadlines. Earlier versions set both the
-deadline and team lock to the creation time. The migration clears that
-placeholder team lock and allows courses without a scheduled team lock.
-Set a future deadline to reopen an existing course. If a team lock is set,
-the deadline cannot be later than that lock.
+Back up existing databases before upgrading. The internal beta and earlier
+development schemas (versions 1–14) have no direct upgrade path in this
+migration directory. The old migration chain is available at Git commit
+`6c1339a` for recovering development databases. Never use `force 15` to
+skip schema changes.
 
-Migration 0004 adds team policies, size ranges, readiness and lifecycle
-timestamps. Review courses with zero maximum size before upgrading. Choose
-a positive maximum for each. Legacy pending and active teams become forming,
-except teams with allocations, which become finalized. Historical transition
-times remain unknown. Rolling back loses readiness and policy information
-and requires unique team names across all states, including disbanded teams.
+The baseline down migration removes all MCM tables. Use it only to undo
+a fresh installation. It refuses to remove a populated database. Restore
+a matching backup to roll back a deployment with data.
 
-Migration 0005 creates the demo provisioner, links existing demo sets and
-adds durable scheduling and lifecycle fields. Historical grants are preserved
-without scheduling a new apply. Downgrade requires an empty work queue.
-
-Migration 0006 records set removal requests and prevents database cascades
-from discarding grants before driver cleanup. Finish any pending set
-removals before downgrading.
-
-Migration 0007 adds Null and binds previously unassigned sets to it. Existing
-demo bindings are preserved. Downgrading requires the original demo target
-at ID 1 and no demo sets using Null.
-
-Migration 0008 adds membership ownership and named set and grant bindings.
-Existing grants have no dependencies. Before downgrading, remove dependent
-sets and release student and membership demo grants.
-
-Migration 0015 adds nullable team size overrides. Existing teams inherit
-both course limits. Downgrade requires clearing the overrides on current teams
-and discards overrides on disbanded teams.
-
-Migration 0014 fills missing resource set names in ID order, preserving
-existing names, and requires a name for every set.
-
-Migration 0013 adds an optional clear-text enrollment password. Existing
-courses keep their previous scheduling rules.
-
-Migration 0012 adds optional resource set names unique within each course.
-
-Migration 0011 adds a Transit-encrypted certificate cache keyed by set and student.
-Downgrading drops the cache. Remove certificate sets before downgrading so the old API does not inherit unsupported grants.
-
-Migration 0010 adds encrypted grant output. Downgrading requires removal of encrypted grants and provisioners. See [OpenBao Transit](deploy/kustomize/README.md#openbao-transit) for setup.
-
-Migration 0009 adds optional resource set expiration. Existing sets stay open.
-Remove sets with deadlines before downgrading to version 8.
-
-Old resources have no recorded owner. Their `owner_id` remains NULL (zero in
-Go) until ownership can be established. The down migration refuses to discard
-known owners and retains the compatibility repairs. Restore the backup if
-the exact historical schema is needed. Add new numbered migrations for
-future changes and update the application version check and migration tests.
+For encrypted credentials, see [OpenBao Transit](deploy/kustomize/README.md#openbao-transit).
 
 ## Keycloak and browser login
 

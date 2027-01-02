@@ -139,38 +139,57 @@ func openDB(t *testing.T, dsn string) *sql.DB {
 	return db
 }
 
-func applyMigrations(t *testing.T, db *sql.DB) {
+func migrationSQL(t *testing.T, name string) string {
 	t.Helper()
-	applyFiles(t, db,
-		"0001_init_schema.up.sql",
-		"0002_resource_ownership.up.sql",
-		"0003_enrollment.up.sql",
-		"0004_team_lifecycle.up.sql",
-		"0005_resource_engine.up.sql",
-		"0006_set_removal.up.sql",
-		"0007_provisioners.up.sql",
-		"0008_dependencies.up.sql",
-		"0009_grant_periods.up.sql",
-		"0010_resource_secrets.up.sql",
-		"0011_certificate_cache.up.sql",
-		"0012_set_names.up.sql",
-		"0013_enrollment_password.up.sql",
-		"0014_required_set_names.up.sql",
-		"0015_team_size_overrides.up.sql",
-	)
+	data, err := os.ReadFile(filepath.Join("..", "..", "..", "db", "migrations", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
-func applyFiles(t *testing.T, db *sql.DB, files ...string) {
+func applyMigrations(t *testing.T, db *sql.DB) {
 	t.Helper()
+	files, err := filepath.Glob("../../../db/migrations/*.up.sql")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("cannot find migrations: %v", err)
+	}
 	for _, file := range files {
-		path := filepath.Join("..", "..", "..", "db", "migrations", file)
-		contents, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatalf("read migration %s: %v", file, err)
+		if _, err := db.Exec(migrationSQL(t, filepath.Base(file))); err != nil {
+			t.Fatalf("apply %s: %v", file, err)
 		}
-		if _, err := db.Exec(string(contents)); err != nil {
-			t.Fatalf("apply migration %s: %v", file, err)
+	}
+}
+
+func TestSchemaBaseline(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := t.Context()
+	db := openDB(t, testpg.Start(ctx, t).ConnURI())
+	up := migrationSQL(t, "0015_initial_schema.up.sql")
+	down := migrationSQL(t, "0015_initial_schema.down.sql")
+	for _, statement := range []string{up, down, up} {
+		if _, err := db.Exec(statement); err != nil {
+			t.Fatal(err)
 		}
+	}
+	var builtins int
+	if err := db.QueryRow(`SELECT count(*) FROM provisioners WHERE
+  (id=0 AND name='Null' AND type='null') OR (id=1 AND name='demo' AND type='demo')`).Scan(&builtins); err != nil || builtins != 2 {
+		t.Fatalf("built-in provisioners: %d, %v", builtins, err)
+	}
+	seedProfessor(t, db)
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err = conn.ExecContext(ctx, down); err == nil || !strings.Contains(err.Error(), "populated database") {
+		t.Fatalf("expected populated baseline rollback to fail: %v", err)
+	}
+	if _, err = conn.ExecContext(ctx, "ROLLBACK"); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -186,45 +205,19 @@ func seedProfessor(t *testing.T, db *sql.DB) int64 {
 	return id
 }
 
-func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
+func TestResourceOwner(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
-	ctx := context.Background()
+	ctx := t.Context()
 	db := openDB(t, testpg.Start(ctx, t).ConnURI())
-	run := func(path string) {
-		t.Helper()
-		sql, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(string(sql)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	run("testdata/legacy_v1.sql")
+	applyMigrations(t, db)
 	if _, err := db.Exec(`
- INSERT INTO students (keycloak_id,university_id,full_name,email) VALUES ('00000000-0000-0000-0000-000000000022','22','Alex','alex@example.org');
- INSERT INTO courses (code,title,term,add_drop_deadline,team_lock_date) VALUES ('CS1','Intro','Fall',now(),now());
+ INSERT INTO students (keycloak_id,university_id,username) VALUES ('00000000-0000-0000-0000-000000000022','22','Alex');
+ INSERT INTO courses (code,title,term,add_drop_deadline) VALUES ('CS1','Intro','Fall',now());
  INSERT INTO course_enrollments (course_id,student_id) VALUES (1,1);`); err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db,
-		"0002_resource_ownership.up.sql",
-		"0003_enrollment.up.sql",
-		"0004_team_lifecycle.up.sql",
-		"0005_resource_engine.up.sql",
-		"0006_set_removal.up.sql",
-		"0007_provisioners.up.sql",
-		"0008_dependencies.up.sql",
-		"0009_grant_periods.up.sql",
-		"0010_resource_secrets.up.sql",
-		"0011_certificate_cache.up.sql",
-		"0012_set_names.up.sql",
-		"0013_enrollment_password.up.sql",
-		"0014_required_set_names.up.sql",
-		"0015_team_size_overrides.up.sql",
-	)
 	store := New(db)
 	seedProfessor(t, db)
 	students, err := store.ListStudents(ctx)
@@ -271,65 +264,6 @@ func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
 	}
 }
 
-func TestUpgradePreservesUnassignedResources(t *testing.T) {
-	if testing.Short() {
-		t.Skip("requires PostgreSQL")
-	}
-	ctx := context.Background()
-	db := openDB(t, testpg.Start(ctx, t).ConnURI())
-	applyFiles(t, db, "0001_init_schema.up.sql")
-	_, err := db.Exec(`
-    INSERT INTO courses (code,title,term,add_drop_deadline,team_lock_date,active) VALUES ('CS1','Intro','Fall',now(),now(),false);
-    INSERT INTO resource_classes (name) VALUES ('test');
-    INSERT INTO resource_sets (course_id,resource_class_id,owner_type) VALUES (1,1,'Student');
-    INSERT INTO resources (resource_set_id,resource_class_id) VALUES (1,1);`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	applyFiles(t, db,
-		"0002_resource_ownership.up.sql",
-		"0003_enrollment.up.sql",
-		"0004_team_lifecycle.up.sql",
-		"0005_resource_engine.up.sql",
-		"0006_set_removal.up.sql",
-		"0007_provisioners.up.sql",
-		"0008_dependencies.up.sql",
-		"0009_grant_periods.up.sql",
-		"0010_resource_secrets.up.sql",
-		"0011_certificate_cache.up.sql",
-		"0012_set_names.up.sql",
-		"0013_enrollment_password.up.sql",
-		"0014_required_set_names.up.sql",
-		"0015_team_size_overrides.up.sql",
-	)
-	st := New(db)
-	r, err := st.GetResource(ctx, 1)
-	if err != nil || r.OwnerID != 0 {
-		t.Fatalf("legacy resource %+v, error %v", r, err)
-	}
-	c, err := st.GetCourse(ctx, 1)
-	if err != nil || c.Active {
-		t.Fatalf("legacy course %+v, error %v", c, err)
-	}
-	applyFiles(t, db,
-		"0015_team_size_overrides.down.sql",
-		"0014_required_set_names.down.sql",
-		"0013_enrollment_password.down.sql",
-		"0012_set_names.down.sql",
-		"0011_certificate_cache.down.sql",
-		"0010_resource_secrets.down.sql",
-		"0009_grant_periods.down.sql",
-		"0008_dependencies.down.sql",
-		"0007_provisioners.down.sql",
-		"0006_set_removal.down.sql",
-		"0005_resource_engine.down.sql",
-		"0004_team_lifecycle.down.sql",
-		"0003_enrollment.down.sql",
-		"0002_resource_ownership.down.sql",
-		"0002_resource_ownership.up.sql",
-	)
-}
-
 func TestConcurrentFirstAccess(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
@@ -366,25 +300,10 @@ func TestEnrollmentWindow(t *testing.T) {
 	ctx := context.Background()
 	pg := testpg.Start(ctx, t)
 	db := openDB(t, pg.ConnURI())
-	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql")
-	if _, err := db.Exec(`INSERT INTO courses (code,title,term,add_drop_deadline,team_lock_date) VALUES ('TEST','Test','Fall',NOW(),NOW())`); err != nil {
+	applyMigrations(t, db)
+	if _, err := db.Exec(`INSERT INTO courses (code,title,term,add_drop_deadline) VALUES ('TEST','Test','Fall',now()-interval '1 hour')`); err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db,
-		"0003_enrollment.up.sql",
-		"0004_team_lifecycle.up.sql",
-		"0005_resource_engine.up.sql",
-		"0006_set_removal.up.sql",
-		"0007_provisioners.up.sql",
-		"0008_dependencies.up.sql",
-		"0009_grant_periods.up.sql",
-		"0010_resource_secrets.up.sql",
-		"0011_certificate_cache.up.sql",
-		"0012_set_names.up.sql",
-		"0013_enrollment_password.up.sql",
-		"0014_required_set_names.up.sql",
-		"0015_team_size_overrides.up.sql",
-	)
 	s := New(db)
 	const sub = "00000000-0000-0000-0000-000000000022"
 	if err := s.EnsureStudent(ctx, sub, "alex"); err != nil {
@@ -467,21 +386,6 @@ func TestEnrollmentWindow(t *testing.T) {
 	if err = s.DeleteCourse(ctx, cid); err != nil {
 		t.Fatal(err)
 	}
-	applyFiles(t, db,
-		"0015_team_size_overrides.down.sql",
-		"0014_required_set_names.down.sql",
-		"0013_enrollment_password.down.sql",
-		"0012_set_names.down.sql",
-		"0011_certificate_cache.down.sql",
-		"0010_resource_secrets.down.sql",
-		"0009_grant_periods.down.sql",
-		"0008_dependencies.down.sql",
-		"0007_provisioners.down.sql",
-		"0006_set_removal.down.sql",
-		"0005_resource_engine.down.sql",
-		"0004_team_lifecycle.down.sql",
-		"0003_enrollment.down.sql",
-	)
 }
 
 func TestConcurrentTeamInvitations(t *testing.T) {
@@ -775,15 +679,14 @@ func TestProvisionerWorkAcrossReplicas(t *testing.T) {
 	}
 }
 
-func TestUpgradeDemoAllocation(t *testing.T) {
+func TestReleaseDemoAllocation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires PostgreSQL")
 	}
 	ctx := t.Context()
 	db := openDB(t, testpg.Start(ctx, t).ConnURI())
-	applyFiles(t, db, "0001_init_schema.up.sql", "0002_resource_ownership.up.sql", "0003_enrollment.up.sql", "0004_team_lifecycle.up.sql")
+	applyMigrations(t, db)
 	a := New(db)
-	// Seed the version 4 schema without relying on today's course columns.
 	var cid int64
 	err := db.QueryRowContext(ctx, `
  INSERT INTO courses(code,title,term,add_drop_deadline)
@@ -794,37 +697,13 @@ func TestUpgradeDemoAllocation(t *testing.T) {
 	_, err = db.ExecContext(ctx, `WITH class AS (
  INSERT INTO resource_classes(name,version) VALUES('demo','v1') RETURNING id
  ), seed AS (
- INSERT INTO resource_sets(course_id,resource_class_id,owner_type,spec)
- SELECT $1,id,'Team','{"limit":2}' FROM class RETURNING id,resource_class_id
+ INSERT INTO resource_sets(course_id,resource_class_id,owner_type,spec,name,provisioner_id)
+ SELECT $1,id,'Team','{"limit":2}','demo',1 FROM class RETURNING id,resource_class_id
  )
  INSERT INTO resources(resource_set_id,resource_class_id,owner_id,status)
  SELECT id,resource_class_id,7,'{"name":"demo-1","phase":"ready"}' FROM seed`, cid)
 	if err != nil {
 		t.Fatal(err)
-	}
-	applyFiles(t, db,
-		"0005_resource_engine.up.sql",
-		"0006_set_removal.up.sql",
-		"0007_provisioners.up.sql",
-		"0008_dependencies.up.sql",
-		"0009_grant_periods.up.sql",
-		"0010_resource_secrets.up.sql",
-		"0011_certificate_cache.up.sql",
-		"0012_set_names.up.sql",
-		"0013_enrollment_password.up.sql",
-	)
-	_, err = db.ExecContext(ctx, `
- INSERT INTO resource_sets(course_id,resource_class_id,owner_type,name,provisioner_id)
- SELECT course_id,resource_class_id,owner_type,'demo',provisioner_id FROM resource_sets WHERE id=1`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	applyFiles(t, db, "0014_required_set_names.up.sql")
-	if set, err := a.GetResourceSet(ctx, 1); err != nil || set.Name != "demo-2" {
-		t.Fatalf("backfill: %q, %v", set.Name, err)
-	}
-	if set, err := a.GetResourceSet(ctx, 1); err != nil || set.ProvisionerID != 1 {
-		t.Fatal("demo binding changed", set, err)
 	}
 	r, err := a.GetResource(ctx, 1)
 	if err != nil || r.OwnerID != 7 || r.NextAttempt != nil || r.Phase != resource.Active {

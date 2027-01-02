@@ -289,8 +289,8 @@ Provisioner. The API validates the envelope against a generated JSON Schema.
 The course service resolves instructor usernames and provisioner names,
 orders the resource sets by prerequisite and runs the normal driver and
 dependency checks. The store translates temporary IDs to persisted IDs
-inside a single transaction. Migration 0014 backfills missing names and
-makes the course-scoped names introduced in 0012 mandatory. Creation and
+inside a single transaction. Resource set names are required and unique
+within a course. Creation and
 renaming serialize on the course lock. The store chooses a free class-based
 name when omitted. Renames change only the name and modification time,
 preserving the IDs used for dependencies and existing grants.
@@ -606,9 +606,11 @@ additive across bindings for the same username.
 ## Persistence and deployment
 
 The application checks the exact clean migration version at startup. A
-separate migration job owns schema changes. Add numbered migrations and
-test upgrades against existing data. Never assume a historical version 1
-database matches today's initial SQL. See the [migration notes](README.md#database-migrations).
+separate migration job owns schema changes. The consolidated baseline
+starts at 0015 so existing development databases at that version stay
+current. Add numbered migrations for subsequent schema changes, update
+the application version check and test upgrades against existing data.
+See the [migration notes](README.md#database-migrations).
 
 The [Kustomize overlays](deploy/kustomize) deploy the API, PostgreSQL and
 Keycloak. The development overlay uses real authentication and persistence.

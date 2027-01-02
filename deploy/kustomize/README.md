@@ -192,7 +192,7 @@ The installer targets the bundled PostgreSQL deployment in namespace
 OpenSSL, flock, GNU coreutils and Python 3 with cryptography. The operator
 needs access to deploy resources, execute commands in the database and
 OpenBao pods and read the cluster's public service account signing keys.
-Use the normal migration workflow for schema 11 and deploy the API
+Use the normal migration workflow and deploy the API
 overlay with its dedicated service account.
 
 ```sh
@@ -331,7 +331,7 @@ kubectl --context=mcm delete -k deploy/kustomize/local-namespace-access
 
 ### Student certificate signing
 
-Apply migration 0011 and configure OpenBao Transit. The target cluster must
+Apply the current MCM schema and configure OpenBao Transit. The target cluster must
 support the [Kubernetes client signer](https://kubernetes.io/docs/reference/access-authn-authz/certificate-signing-requests/)
 and trust its client CA. MCM never needs the CA private key.
 
