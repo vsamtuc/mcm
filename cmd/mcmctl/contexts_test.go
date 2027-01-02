@@ -24,10 +24,10 @@ func testContexts(t *testing.T, server string) string {
 	for _, k := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "AppData"} {
 		t.Setenv(k, home)
 	}
-	for _, k := range []string{"MCM_URL", "MCM_ISSUER", "MCM_COURSE", "MCM_TOKEN", "MCM_DEV_USER"} {
+	for _, k := range []string{"MCM_HOME", "MCM_URL", "MCM_ISSUER", "MCM_COURSE", "MCM_TOKEN", "MCM_DEV_USER"} {
 		t.Setenv(k, "")
 	}
-	path, err := configPath()
+	path, err := (&cli{}).configPath()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,5 +261,71 @@ func TestOfflineErrors(t *testing.T) {
 	}
 	if _, err = os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("local credential survived failed revocation")
+	}
+}
+
+func TestHomeIsolation(t *testing.T) {
+	path := testContexts(t, "https://prod.example")
+	seedCredential(t, "prod", "personal", false)
+	home := t.TempDir()
+	if err := os.Chmod(home, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MCM_HOME", home)
+	expectCLIError(t, "token", "run mcmctl login")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(filepath.Join(home, "config.yaml"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	invokeCLI(t, "config", "use-context", "other")
+	expectCLIError(t, "token", "run mcmctl login")
+	if got := invokeCLI(t, "--home", filepath.Dir(path), "token"); got != "personal" {
+		t.Fatal("flag did not override environment")
+	}
+	if !strings.Contains(invokeCLI(t, "--json", "config", "get-contexts"), `"current_context":"other"`) {
+		t.Fatal("changed the wrong config")
+	}
+	expectCLIError(t, "--home= token", "expected a directory")
+	t.Setenv("MCM_HOME", "")
+	if got := invokeCLI(t, "token"); got != "personal" {
+		t.Fatal("personal credential changed")
+	}
+}
+
+func TestHomeDoesNotFallBackToLegacySession(t *testing.T) {
+	dir := t.TempDir()
+	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, dir)
+	}
+	for _, key := range []string{"MCM_URL", "MCM_TOKEN", "MCM_DEV_USER", "MCM_HOME"} {
+		t.Setenv(key, "")
+	}
+	save := func(home, token string) {
+		c := cli{ctx: t.Context(), home: home}
+		unlock, err := c.lockSession()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		if err = c.save(session{Server: "https://api.example", Issuer: "https://id.example", ClientID: "mcm", Token: &oauth2.Token{AccessToken: token}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("", "legacy")
+	other := filepath.Join(dir, "isolated")
+	t.Setenv("MCM_HOME", other)
+	expectCLIError(t, "token", "run mcmctl login")
+	expectCLIError(t, "logout", "run mcmctl login")
+	save(other, "isolated")
+	if invokeCLI(t, "token") != "isolated" {
+		t.Fatal("wrong isolated token")
+	}
+	invokeCLI(t, "logout")
+	t.Setenv("MCM_HOME", "")
+	if invokeCLI(t, "token") != "legacy" {
+		t.Fatal("legacy session changed")
 	}
 }

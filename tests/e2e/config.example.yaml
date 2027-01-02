@@ -1,0 +1,20 @@
+apiVersion: mcm/v1
+kind: Config
+current-context: professor
+servers:
+  - name: minikube
+    server: http://mcm.minikube
+    issuer: http://keycloak.mcm.minikube/realms/mcm
+    client-id: mcm
+users:
+  - name: admin
+  - name: professor
+  - name: student3
+  - name: student4
+  - name: student5
+contexts:
+  - {name: admin, server: minikube, user: admin}
+  - {name: professor, server: minikube, user: professor}
+  - {name: student3, server: minikube, user: student3}
+  - {name: student4, server: minikube, user: student4}
+  - {name: student5, server: minikube, user: student5}

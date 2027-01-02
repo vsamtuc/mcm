@@ -105,7 +105,10 @@ func (cfg *configuration) validate() error {
 	return nil
 }
 
-func configPath() (string, error) {
+func (c *cli) configPath() (string, error) {
+	if c.home != "" {
+		return filepath.Join(c.home, "config.yaml"), nil
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", err
@@ -128,7 +131,7 @@ func readConfig(path string) (configuration, error) {
 }
 
 func (c *cli) configCommand(args []string) error {
-	path, err := configPath()
+	path, err := c.configPath()
 	if err != nil {
 		return err
 	}
@@ -220,7 +223,7 @@ func (c *cli) selectContext() error {
 		}
 		return nil
 	}
-	path, err := configPath()
+	path, err := c.configPath()
 	if err != nil {
 		return err
 	}

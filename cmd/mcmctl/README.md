@@ -167,6 +167,22 @@ Both login modes save the same kind of session. An unsuccessful login
 leaves the previous saved session intact. Unset `MCM_TOKEN` and
 `MCM_DEV_USER` when using a saved session.
 
+## Separate CLI homes
+
+Use `--home DIR` before the command to select a configuration directory.
+It takes precedence over `MCM_HOME`. With neither set, named contexts use
+`~/.mcm` and single sessions use the OS configuration directory as before.
+
+A custom home contains `config.yaml`, `credentials/<user>.json` and, for
+logins without a context, `session.json`. The CLI never falls back to
+personal session files from a custom home. Environment overrides such as
+`MCM_TOKEN` still apply. Use a private directory with mode 0700.
+
+```sh
+mcmctl --home "$HOME/.mcm-test" config get-contexts
+MCM_HOME="$HOME/.mcm-test" mcmctl --context professor dashboard
+```
+
 ## Named contexts and offline login
 
 A context selects one server and one local credential. Anyone can opt in to

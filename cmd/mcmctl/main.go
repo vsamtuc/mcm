@@ -31,14 +31,14 @@ func main() {
 }
 
 type cli struct {
-	ctx                     context.Context
-	out, diagnostics        io.Writer
-	base, token, dev        string
-	json                    bool
-	contextName, credential string
-	courseCode              string
-	server                  *serverConfig
-	client                  *http.Client
+	ctx                           context.Context
+	out, diagnostics              io.Writer
+	base, token, dev              string
+	json                          bool
+	home, contextName, credential string
+	courseCode                    string
+	server                        *serverConfig
+	client                        *http.Client
 }
 
 func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
@@ -46,6 +46,14 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 	flags := flag.NewFlagSet("mcmctl", flag.ContinueOnError)
 	flags.SetOutput(diagnostics)
 	flags.StringVar(&c.base, "url", os.Getenv("MCM_URL"), "MCM API base URL")
+	c.home = os.Getenv("MCM_HOME")
+	flags.Func("home", "directory for configuration and credentials", func(dir string) error {
+		if strings.TrimSpace(dir) == "" {
+			return errors.New("expected a directory for --home")
+		}
+		c.home = dir
+		return nil
+	})
 	c.contextFlag(flags)
 	flags.Func("course", "course code", func(code string) error {
 		if code == "" || c.courseCode != "" {

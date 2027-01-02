@@ -16,6 +16,7 @@ import (
 )
 
 func TestDeviceLogin(t *testing.T) {
+	t.Setenv("MCM_HOME", "")
 	dir := t.TempDir()
 	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
 		t.Setenv(key, dir)

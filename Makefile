@@ -17,6 +17,7 @@ MIGRATE_OVERLAY_PROD ?= deploy/kustomize/jobs/migrate/overlays/prod
 all:
 	@echo "Please specify a target. Available targets are:"
 	@echo cli
+	@echo test-e2e
 	@echo dev-build
 	@echo dev-apply
 	@echo dev-diff
@@ -74,3 +75,7 @@ cli:
 BAO_STATE ?= $(HOME)/.mcm/openbao-$(K8S_CONTEXT)
 openbao-install:
 	./scripts/install-openbao.sh "$(K8S_CONTEXT)" "$(BAO_STATE)"
+
+.PHONY: test-e2e
+test-e2e: cli
+	go test -count=1 -v -timeout=20m ./tests/e2e -run '^TestDeployedLifecycle$$' -args -deployed

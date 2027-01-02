@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const synopsis = "Usage: mcmctl [--url URL] [--context NAME] [--course CODE] [--json] COMMAND"
+const synopsis = "Usage: mcmctl [--home DIR] [--url URL] [--context NAME] [--course CODE] [--json] COMMAND"
 const courseSelection = "Select the course with --course CODE, MCM_COURSE or the context default."
 const teamSettings = `
       [--team-policy student|approval|instructor] [--min-team-size N]
@@ -93,7 +93,7 @@ Students can omit [TEAM] for their own team or a single pending invitation.`, []
 	{"user", "Look up users and manage roles.", "Granting admin gives full control of the dedicated Keycloak realm.", []string{
 		"user get USERNAME", "user grant UUID student|professor|admin", "user revoke UUID professor|admin",
 	}},
-	{"config", "List contexts and set the default context or course.", "Configuration is stored in ~/.mcm/config.yaml.", []string{
+	{"config", "List contexts and set the default context or course.", "Use --home DIR or MCM_HOME to override ~/.mcm for config.yaml and credentials.", []string{
 		"config get-contexts", "config use-context NAME", "config set-course CODE", "config set-course --clear",
 	}},
 	{"login", "Sign in through Keycloak.", `Use --device to approve on another device and --offline for persistent access.
@@ -115,6 +115,7 @@ func printHelpIndex(out io.Writer) {
 		fmt.Fprintf(out, "  %-14s%s\n", topic.name, topic.summary)
 	}
 	fmt.Fprintln(out, `
+Use --home DIR or MCM_HOME for an isolated configuration and credentials.
 Global flags precede the command. Use MCM_URL and MCM_TOKEN for scripts.
 Use MCM_DEV_USER only with the simulated local server.
 

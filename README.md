@@ -368,6 +368,9 @@ go test -short -race ./...  # skips PostgreSQL
 go test -race ./...         # requires Docker for Testcontainers
 ```
 
+For a live deployment, see the [course lifecycle test](tests/e2e/README.md)
+for account setup, `make test-e2e` and cleanup instructions.
+
 `bash scripts/dev.sh` also formats Go files before running vet and the full
 race suite. The PostgreSQL tests use disposable databases, including a
 historical schema fixture from commit `d5c9da7`.

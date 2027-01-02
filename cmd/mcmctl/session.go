@@ -56,6 +56,9 @@ func (c *cli) sessionPath() (string, error) {
 	if c.credential != "" {
 		return c.credential, nil
 	}
+	if c.home != "" {
+		return filepath.Join(c.home, "session.json"), nil
+	}
 	return sessionFile()
 }
 

@@ -98,6 +98,8 @@ func TestBashCompletion(t *testing.T) {
 		{"help course create ", ""},
 		{"help al", "all"},
 		{"--url ", ""},
+		{"--ho", "--home"},
+		{"--home /tmp/example config get", "get-contexts"},
 		{"--url http : //localhost : 8080 --json course ex", "export"},
 		{"--url = https : //example.org res", "resource"},
 		{"login --device --", "--offline\n--context\n--issuer\n--client-id"},

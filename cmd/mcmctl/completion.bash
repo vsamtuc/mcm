@@ -42,8 +42,8 @@ _mcmctl() {
     # Global options must precede the command.
     while ((first < n)); do
         case ${args[first]} in
-            --url|--context|--course) used+="$word "; first=$((first+2)) ;;
-            --url=*|--context=*|--course=*) used+="${word%%=*} "; first=$((first+1)) ;;
+            --home|--url|--context|--course) used+="$word "; first=$((first+2)) ;;
+            --home=*|--url=*|--context=*|--course=*) used+="${word%%=*} "; first=$((first+1)) ;;
             --json|--json=*) used+='--json '; first=$((first+1)) ;;
             --version|--help|-h) return 0 ;;
             --) first=$((first+1)); break ;;
@@ -64,7 +64,7 @@ _mcmctl() {
     if ((n == 0)); then
         choices=$commands
         if ((helping)); then choices+=' all'
-        elif [[ $prev != -- ]]; then choices+=' --url --context --course --json --version --help'; fi
+        elif [[ $prev != -- ]]; then choices+=' --home --url --context --course --json --version --help'; fi
     elif ((n == 1)); then
         case $cmd in
             completion) choices='bash' ;;
