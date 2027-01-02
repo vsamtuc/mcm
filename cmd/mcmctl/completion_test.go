@@ -116,6 +116,8 @@ func TestBashCompletion(t *testing.T) {
 		{"course password --", "--show\n--password-stdin\n--clear"},
 		{"instructor add 4 a", "assistant"},
 		{"team invitations ", "list\nmine"},
+		{"team update beta --clear-min-size ", "--max-size\n--clear-max-size"},
+		{"team update beta --max-size 3 --clear-", "--clear-min-size"},
 		{"team list --status f", "forming\nfinalized"},
 		{"--course = CS1 team release 3 --yes ", "--cascade"},
 		{"config set-course --", "--clear"},

@@ -109,7 +109,7 @@ func (c Course) WithTeamSettings(i UpdateCourseInput, teams []Team) (Course, err
 		if t.Status == Disbanded {
 			continue
 		}
-		if len(t.Members) > c.MaxTeamSize || (t.Status != Forming && len(t.Members) < c.MinTeamSize) {
+		if !t.validSize(c) {
 			return c, ErrTeamSize
 		}
 	}

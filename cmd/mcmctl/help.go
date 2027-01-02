@@ -48,6 +48,7 @@ Students can omit [TEAM] for their own team or a single pending invitation.`, []
 		"team list [--status forming|pending|finalized|disbanded]",
 		"team get [TEAM]",
 		"team create NAME",
+		"team update TEAM [--min-size N | --clear-min-size] [--max-size N | --clear-max-size]",
 		"team invitations list [TEAM]        Pending invitations sent by the team",
 		"team invitations mine               Pending invitations addressed to you",
 		"team invite [TEAM] STUDENT",

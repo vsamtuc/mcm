@@ -163,8 +163,11 @@ Rejection returns the team to forming and clears readiness.
 The deadline closes student changes. It never finalizes or disbands a team.
 Primary instructors and admins can review pending teams, assign unassigned
 students, finalize eligible teams directly or disband incomplete ones.
-Changing the course policy or minimum size resets unfinished teams to
-forming and clears their readiness.
+They can also use **Edit team size** to override either course limit for
+one team. Leave a field blank to inherit the current course value, including
+future changes. A change to the formation policy or a team's effective
+minimum returns affected unfinished teams to forming and clears readiness.
+Changing only the maximum preserves readiness.
 
 Finalized teams cannot reopen. Managers can edit their membership within
 the size range, including replacing a member in one step. Students cannot
@@ -348,12 +351,21 @@ with `GET /api/courses/{id}/students?unassigned=true`.
 | `leave` | `team_id` | Team member |
 | `add`, `remove` | `team_id`, `student_id` | Manager |
 | `rename` | `team_id`, `name` | Manager |
+| `update` | `team_id` and either or both of `min_team_size`, `max_team_size` | Manager |
 | `ready`, `unready` | `team_id` | Member of a forming team |
 | `approve`, `reject` | `team_id` | Manager reviewing a pending team |
 | `finalize`, `disband` | `team_id` | Manager |
 | `replace` | `team_id`, `student_id`, `replacement_id` | Manager |
 | `acquire` | `team_id`, `set_id` | Finalized team member |
 | `release` | `team_id`, `resource_id` | Finalized team member or manager |
+
+For team size changes, omit a field to keep its override or send `null`
+to inherit the course default. For example, this sets a minimum of two
+and restores the course maximum for team 3.
+
+```json
+{"action":"update","team_id":3,"min_team_size":2,"max_team_size":null}
+```
 
 For example, `{"action":"invite","team_id":3,"student_id":17}` invites student
 17 to team 3. Use `team_formation_policy`, `min_team_size`, `max_team_size` and `team_lock_date` (RFC 3339) on course
@@ -378,7 +390,7 @@ historical schema fixture from commit `d5c9da7`.
 ## Database migrations
 
 Outside development mode, MCM requires `DATABASE_URL` and a clean schema at
-**version 14**. The application checks this on startup. Run migrations
+**version 15**. The application checks this on startup. Run migrations
 separately using the [Kubernetes job](deploy/kustomize/README.md) or an
 installed golang-migrate CLI against the intended database.
 
@@ -423,6 +435,10 @@ at ID 1 and no demo sets using Null.
 Migration 0008 adds membership ownership and named set and grant bindings.
 Existing grants have no dependencies. Before downgrading, remove dependent
 sets and release student and membership demo grants.
+
+Migration 0015 adds nullable team size overrides. Existing teams inherit
+both course limits. Downgrade requires clearing the overrides on current teams
+and discards overrides on disbanded teams.
 
 Migration 0014 fills missing resource set names in ID order, preserving
 existing names, and requires a name for every set.

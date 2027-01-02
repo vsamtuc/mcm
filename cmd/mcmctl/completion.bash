@@ -76,7 +76,7 @@ _mcmctl() {
             roster) choices='list add remove' ;;
             provisioner) choices='types list get health create update remove export' ;;
             resource) choices='provisioners classes sets grants kubeconfig secrets acquire release-all release remove-set rename-set schema create-set' ;;
-            team) choices='list get create invitations invite cancel accept decline leave add remove rename ready unready approve reject finalize replace disband acquire release' ;;
+            team) choices='list get create update invitations invite cancel accept decline leave add remove rename ready unready approve reject finalize replace disband acquire release' ;;
             user) choices='get grant revoke' ;;
         esac
     fi
@@ -114,6 +114,7 @@ _mcmctl() {
             'resource release' | 'resource remove-set') start=3; choices='--cascade --yes' ;;
             'team release') start=3; if [[ ${args[3]-} =~ ^[0-9]+$ ]]; then start=4; fi; choices='--cascade --yes' ;;
             'team disband') if ((n == 3)); then choices='--yes'; fi ;;
+            'team update') start=3; choices='--min-size --max-size --clear-min-size --clear-max-size' ;;
             'team list') start=2; choices='--status' ;;
             'user grant') if ((n == 3)); then choices='student professor admin'; fi ;;
             'user revoke') if ((n == 3)); then choices='professor admin'; fi ;;
@@ -126,6 +127,8 @@ _mcmctl() {
             word=${args[i]}
             if [[ $word != --depends ]]; then used+=" ${word%%=*} "; fi
             case $word in
+                --clear-min-size|--clear-max-size) used+=" --${word#--clear-} "; continue ;;
+                --min-size|--max-size) used+=" --clear-${word#--} " ;;
                 --password|--password-stdin) used+='--password --password-stdin '; continue ;;
                 --yes|--cascade|--device|--offline|--*=*) continue ;;
             esac

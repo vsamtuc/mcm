@@ -138,6 +138,42 @@ func (c *cli) memberIDs(coursePath string, refs []string) ([]int64, error) {
 	return ids, nil
 }
 
+func parseTeamSizes(args []string, m *course.TeamChange) error {
+	if len(args) == 0 {
+		return errors.New("provide a size or clear an override")
+	}
+	for len(args) > 0 {
+		option := args[0]
+		args = args[1:]
+		var field *course.SizeChange
+		switch option {
+		case "--min-size", "--clear-min-size":
+			field = &m.MinTeamSize
+		case "--max-size", "--clear-max-size":
+			field = &m.MaxTeamSize
+		default:
+			return fmt.Errorf("unknown team update option %q", option)
+		}
+		if field.Set {
+			return errors.New("specify each team size only once")
+		}
+		field.Set = true
+		if strings.HasPrefix(option, "--clear-") {
+			continue
+		}
+		if len(args) == 0 || !number(args[0]) {
+			return fmt.Errorf("%s requires a positive integer", option)
+		}
+		n, err := strconv.Atoi(args[0])
+		if err != nil {
+			return err
+		}
+		field.Value = &n
+		args = args[1:]
+	}
+	return nil
+}
+
 func (c *cli) teams(args []string) error {
 	usage := errors.New("invalid team arguments, see mcmctl help team")
 	if len(args) == 0 {
@@ -152,6 +188,18 @@ func (c *cli) teams(args []string) error {
 	m := course.TeamChange{Action: args[0]}
 	args = args[1:]
 	switch m.Action {
+	case "update":
+		if len(args) < 2 {
+			return usage
+		}
+		if err := parseTeamSizes(args[1:], &m); err != nil {
+			return err
+		}
+		m.TeamID, err = c.teamID(path, args[0])
+		if err != nil {
+			return err
+		}
+		return c.request("POST", path, m, &course.Team{})
 	case "invitations":
 		endpoint := path + "/invitations?direction="
 		switch {
@@ -296,10 +344,19 @@ func (c *cli) teams(args []string) error {
 	return c.request("POST", path, m, &course.Team{})
 }
 
-func printTeams(w io.Writer, code string, teams []course.Team) {
-	fmt.Fprintln(w, "TEAM ID\tCOURSE\tNAME\tSTATUS\tREADY IDs\tMEMBER IDs\tINVITED IDs")
+func printTeams(w io.Writer, selected course.Course, teams []course.Team) {
+	limit := func(n int, override *int) string {
+		if override == nil {
+			return fmt.Sprintf("%d (course)", n)
+		}
+		return strconv.Itoa(n)
+	}
+	fmt.Fprintln(w, "TEAM ID\tCOURSE\tNAME\tSTATUS\tMIN\tMAX\tREADY IDs\tMEMBER IDs\tINVITED IDs")
 	for _, t := range teams {
-		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%v\t%v\t%v\n", t.ID, code, clean(t.Name), t.Status, t.Ready, t.Members, t.Invitations)
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%v\t%v\t%v\n",
+			t.ID, selected.Code, clean(t.Name), t.Status,
+			limit(t.Minimum(selected), t.MinTeamSize), limit(t.Maximum(selected), t.MaxTeamSize),
+			t.Ready, t.Members, t.Invitations)
 		for _, rs := range t.Resources {
 			fmt.Fprintf(w, "  Set %d · %s · %s · %d/%d allocated\n",
 				rs.SetID, clean(rs.SetName), clean(rs.Name), len(rs.IDs), rs.Limit)

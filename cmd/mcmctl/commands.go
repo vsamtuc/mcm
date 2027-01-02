@@ -50,6 +50,7 @@ func (c *cli) courseID() (string, error) {
 	}
 	for _, item := range catalog {
 		if item.Code == c.courseCode && item.ID > 0 {
+			c.selectedCourse = item
 			return strconv.FormatInt(item.ID, 10), nil
 		}
 	}
@@ -567,9 +568,9 @@ func (c *cli) print(value any) error {
 			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d\n", inv.TeamID, c.courseCode, clean(inv.TeamName), clean(inv.Username), inv.StudentID)
 		}
 	case *course.Team:
-		printTeams(w, c.courseCode, []course.Team{*v})
+		printTeams(w, c.selectedCourse, []course.Team{*v})
 	case *[]course.Team:
-		printTeams(w, c.courseCode, *v)
+		printTeams(w, c.selectedCourse, *v)
 	case *application.Dashboard:
 		fmt.Fprintf(w, "%s · roles %s\n", clean(v.Username), clean(strings.Join(v.Roles, ", ")))
 		if v.AcademicID != 0 {

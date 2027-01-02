@@ -18,7 +18,7 @@ type teamReader interface {
 }
 
 func readTeams(ctx context.Context, db teamReader, cid int64) ([]course.Team, error) {
-	rows, err := db.QueryContext(ctx, `SELECT t.id,t.name,t.status,t.created_at,t.finalized_at,t.disbanded_at,
+	rows, err := db.QueryContext(ctx, `SELECT t.id,t.name,t.status,t.created_at,t.finalized_at,t.disbanded_at,t.min_team_size,t.max_team_size,
  (SELECT json_agg(student_id ORDER BY student_id) FROM team_memberships WHERE team_id=t.id AND ready_at IS NOT NULL),
  (SELECT json_agg(student_id ORDER BY student_id) FROM team_memberships WHERE team_id=t.id),
  (SELECT json_agg((payload->>'student_id')::bigint ORDER BY (payload->>'student_id')::bigint)
@@ -32,7 +32,8 @@ func readTeams(ctx context.Context, db teamReader, cid int64) ([]course.Team, er
 	for rows.Next() {
 		t := course.Team{CourseID: cid}
 		var members, invites, ready []byte
-		if err := rows.Scan(&t.ID, &t.Name, &t.Status, &t.CreatedAt, &t.FinalizedAt, &t.DisbandedAt, &ready, &members, &invites); err != nil {
+		if err := rows.Scan(&t.ID, &t.Name, &t.Status, &t.CreatedAt, &t.FinalizedAt, &t.DisbandedAt,
+			&t.MinTeamSize, &t.MaxTeamSize, &ready, &members, &invites); err != nil {
 			return nil, err
 		}
 		if ready != nil {
@@ -114,7 +115,9 @@ func (s *Store) ApplyTeamChange(ctx context.Context, cid, actor int64, m course.
 	if next.ID == 0 {
 		err = tx.QueryRowContext(ctx, `INSERT INTO teams(course_id,name,status) VALUES($1,$2,$3) RETURNING id,created_at`, cid, next.Name, next.Status).Scan(&next.ID, &next.CreatedAt)
 	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE teams SET name=$2,status=$3,finalized_at=$4,disbanded_at=$5 WHERE id=$1`, next.ID, next.Name, next.Status, next.FinalizedAt, next.DisbandedAt)
+		_, err = tx.ExecContext(ctx, `UPDATE teams SET name=$2,status=$3,finalized_at=$4,disbanded_at=$5,
+   min_team_size=$6,max_team_size=$7 WHERE id=$1`,
+			next.ID, next.Name, next.Status, next.FinalizedAt, next.DisbandedAt, next.MinTeamSize, next.MaxTeamSize)
 	}
 	if err != nil {
 		return result, mapPgError(err)

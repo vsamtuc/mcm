@@ -188,11 +188,15 @@ func (s *Store) UpdateCourse(ctx context.Context, id int64, input course.UpdateC
 		if err != nil {
 			return course.Course{}, err
 		}
-		if next.TeamPolicy != current.TeamPolicy || next.MinTeamSize != current.MinTeamSize {
-			if _, err = tx.ExecContext(ctx, `UPDATE teams SET status='forming' WHERE course_id=$1 AND status='pending'`, id); err != nil {
+		policyChanged := next.TeamPolicy != current.TeamPolicy
+		if policyChanged || next.MinTeamSize != current.MinTeamSize {
+			if _, err = tx.ExecContext(ctx, `UPDATE teams SET status='forming'
+    WHERE course_id=$1 AND status='pending' AND ($2 OR min_team_size IS NULL)`, id, policyChanged); err != nil {
 				return course.Course{}, err
 			}
-			if _, err = tx.ExecContext(ctx, `UPDATE team_memberships m SET ready_at=NULL FROM teams t WHERE t.id=m.team_id AND t.course_id=$1 AND t.status='forming'`, id); err != nil {
+			if _, err = tx.ExecContext(ctx, `UPDATE team_memberships m SET ready_at=NULL
+    FROM teams t WHERE t.id=m.team_id AND t.course_id=$1 AND t.status='forming'
+    AND ($2 OR t.min_team_size IS NULL)`, id, policyChanged); err != nil {
 				return course.Course{}, err
 			}
 			if next.TeamPolicy == course.InstructorPolicy {
@@ -536,8 +540,9 @@ func mapPgError(err error) error {
 
 func (s *Store) GetTeam(ctx context.Context, id int64) (course.Team, error) {
 	var t course.Team
-	err := s.db.QueryRowContext(ctx, `SELECT id, course_id, name, status, created_at FROM teams WHERE id = $1`, id).
-		Scan(&t.ID, &t.CourseID, &t.Name, &t.Status, &t.CreatedAt)
+	err := s.db.QueryRowContext(ctx, `SELECT id, course_id, name, status, created_at, min_team_size, max_team_size
+ FROM teams WHERE id = $1`, id).
+		Scan(&t.ID, &t.CourseID, &t.Name, &t.Status, &t.CreatedAt, &t.MinTeamSize, &t.MaxTeamSize)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return course.Team{}, course.ErrNotFound

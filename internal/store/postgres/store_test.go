@@ -156,6 +156,7 @@ func applyMigrations(t *testing.T, db *sql.DB) {
 		"0012_set_names.up.sql",
 		"0013_enrollment_password.up.sql",
 		"0014_required_set_names.up.sql",
+		"0015_team_size_overrides.up.sql",
 	)
 }
 
@@ -222,6 +223,7 @@ func TestLegacyUpgradeAndResourceOwner(t *testing.T) {
 		"0012_set_names.up.sql",
 		"0013_enrollment_password.up.sql",
 		"0014_required_set_names.up.sql",
+		"0015_team_size_overrides.up.sql",
 	)
 	store := New(db)
 	seedProfessor(t, db)
@@ -298,6 +300,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 		"0012_set_names.up.sql",
 		"0013_enrollment_password.up.sql",
 		"0014_required_set_names.up.sql",
+		"0015_team_size_overrides.up.sql",
 	)
 	st := New(db)
 	r, err := st.GetResource(ctx, 1)
@@ -309,6 +312,7 @@ func TestUpgradePreservesUnassignedResources(t *testing.T) {
 		t.Fatalf("legacy course %+v, error %v", c, err)
 	}
 	applyFiles(t, db,
+		"0015_team_size_overrides.down.sql",
 		"0014_required_set_names.down.sql",
 		"0013_enrollment_password.down.sql",
 		"0012_set_names.down.sql",
@@ -379,6 +383,7 @@ func TestEnrollmentWindow(t *testing.T) {
 		"0012_set_names.up.sql",
 		"0013_enrollment_password.up.sql",
 		"0014_required_set_names.up.sql",
+		"0015_team_size_overrides.up.sql",
 	)
 	s := New(db)
 	const sub = "00000000-0000-0000-0000-000000000022"
@@ -463,6 +468,7 @@ func TestEnrollmentWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	applyFiles(t, db,
+		"0015_team_size_overrides.down.sql",
 		"0014_required_set_names.down.sql",
 		"0013_enrollment_password.down.sql",
 		"0012_set_names.down.sql",

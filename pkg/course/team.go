@@ -43,6 +43,8 @@ type TeamInvitation struct {
 }
 
 type Team struct {
+	MinTeamSize *int           `json:"min_team_size"`
+	MaxTeamSize *int           `json:"max_team_size"`
 	Resources   []TeamResource `json:"resources,omitempty"`
 	Ready       []int64        `json:"ready"`
 	FinalizedAt *time.Time     `json:"finalized_at,omitempty"`
@@ -75,21 +77,23 @@ type TeamChangeRequest struct {
 }
 
 type TeamChange struct {
-	Cascade       bool   `json:"cascade,omitempty"`
-	SetID         int64  `json:"set_id,omitempty"`
-	ResourceID    int64  `json:"resource_id,omitempty"`
-	ReplacementID int64  `json:"replacement_id,omitempty"`
-	Action        string `json:"action"`
-	TeamID        int64  `json:"team_id,omitempty"`
-	Name          string `json:"name,omitempty"`
-	StudentID     int64  `json:"student_id,omitempty"`
+	MinTeamSize   SizeChange `json:"min_team_size,omitzero"`
+	MaxTeamSize   SizeChange `json:"max_team_size,omitzero"`
+	Cascade       bool       `json:"cascade,omitempty"`
+	SetID         int64      `json:"set_id,omitempty"`
+	ResourceID    int64      `json:"resource_id,omitempty"`
+	ReplacementID int64      `json:"replacement_id,omitempty"`
+	Action        string     `json:"action"`
+	TeamID        int64      `json:"team_id,omitempty"`
+	Name          string     `json:"name,omitempty"`
+	StudentID     int64      `json:"student_id,omitempty"`
 }
 
 var (
 	ErrTeamResources   = errors.New("release team resources before disbanding a team or deleting its course")
 	ErrTeamState       = errors.New("action unavailable in the current team state")
 	ErrFinalizedOnly   = errors.New("only finalized teams can acquire resources")
-	ErrTeamRange       = errors.New("team membership must be within the course size range")
+	ErrTeamRange       = errors.New("team membership must be within the team size range")
 	ErrTeamWithdrawal  = errors.New("ask the course manager to change this team membership before withdrawal")
 	ErrTeamLocked      = errors.New("student team changes are closed")
 	ErrTeamFull        = errors.New("team is full")
@@ -107,11 +111,11 @@ var (
 
 func (t Team) IsReady(id int64) bool { return slices.Contains(t.Ready, id) }
 func (t Team) InRange(c Course) bool {
-	return len(t.Members) >= c.MinTeamSize && len(t.Members) <= c.MaxTeamSize
+	return len(t.Members) >= t.Minimum(c) && len(t.Members) <= t.Maximum(c)
 }
 
 func (t Team) CanWithdraw(c Course, self bool) error {
-	if t.Status == Finalized && (self || len(t.Members) <= c.MinTeamSize) {
+	if t.Status == Finalized && (self || len(t.Members) <= t.Minimum(c)) {
 		return ErrTeamWithdrawal
 	}
 	if self && (t.Status == Pending || c.TeamPolicy == InstructorPolicy) {
@@ -135,6 +139,12 @@ func removeID(ids []int64, id int64) []int64 {
 // the authenticated student ID, or zero for an authorized course manager.
 func (m TeamChange) Transition(c Course, teams []Team, actor int64, enrolled map[int64]bool, now time.Time) (Team, error) {
 	var t Team
+	if m.Action == "update" && actor != 0 {
+		return t, ErrForbidden
+	}
+	if (m.MinTeamSize.Set || m.MaxTeamSize.Set) != (m.Action == "update") {
+		return t, ErrTeamInput
+	}
 	if actor != 0 {
 		if !enrolled[actor] || c.TeamPolicy == InstructorPolicy {
 			return t, ErrForbidden
@@ -178,6 +188,8 @@ func (m TeamChange) Transition(c Course, teams []Team, actor int64, enrolled map
 	case "create":
 		t = Team{CourseID: c.ID, Name: m.Name, Status: Forming, CreatedAt: now}
 		join = actor
+	case "update":
+		return t.updateSize(c, m)
 	case "rename":
 		t.Name = m.Name
 	case "disband":
@@ -296,7 +308,7 @@ func (m TeamChange) Transition(c Course, teams []Team, actor int64, enrolled map
 				return t, ErrTeamTaken
 			}
 		}
-		if len(t.Members) >= c.MaxTeamSize {
+		if len(t.Members) >= t.Maximum(c) {
 			return t, ErrTeamFull
 		}
 		if m.Action == "invite" {

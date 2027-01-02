@@ -13,6 +13,14 @@ import (
 )
 
 func copyTeam(t course.Team) course.Team {
+	if t.MinTeamSize != nil {
+		v := *t.MinTeamSize
+		t.MinTeamSize = &v
+	}
+	if t.MaxTeamSize != nil {
+		v := *t.MaxTeamSize
+		t.MaxTeamSize = &v
+	}
 	t.Ready = slices.Clone(t.Ready)
 	t.Members = slices.Clone(t.Members)
 	t.Invitations = slices.Clone(t.Invitations)
@@ -119,8 +127,8 @@ func (s *Store) ApplyTeamChange(ctx context.Context, cid, actor int64, m course.
 			s.reclaimStudent(cid, sid, t.ID)
 		}
 	}
-	s.teams[t.ID] = t
-	return copyTeam(t), nil
+	s.teams[t.ID] = copyTeam(t)
+	return t, nil
 }
 
 func (s *Store) AcquireGrant(ctx context.Context, cid, sid, tid int64, r resource.Resource, build store.BuildGrantSpec) (resource.Resource, error) {

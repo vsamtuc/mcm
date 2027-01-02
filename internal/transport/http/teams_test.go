@@ -110,6 +110,17 @@ func TestTeamWorkflow(t *testing.T) {
 	}
 	request("alice", "POST", api, `{"action":"create","name":"Red Team"}`, 400, "lowercase")
 	request("alice", "POST", ui, "action=create&name=alpha", 303)
+	request("alice", "POST", api, `{"action":"update","team_id":1,"min_team_size":2}`, 403)
+	request("prof", "POST", api, `{"action":"update","team_id":1,"min_team_size":3}`, 400)
+	request("prof", "POST", api, `{"action":"update","team_id":1}`, 400)
+	request("prof", "POST", api, `{"action":"update","team_id":1,"max_team_size":1}`, 200, `"min_team_size":null`)
+	if html := request("alice", "GET", ui, "", 200, "Members (1/1)"); strings.Contains(html, "Edit team size") || strings.Contains(html, "Invite student") {
+		t.Fatal("student controls")
+	}
+	request("prof", "GET", ui, "", 200, "Edit team size", "Minimum 1 (course default)")
+	request("admin", "POST", ui, "action=update&team_id=1&min_team_size=2&max_team_size=", 303)
+	request("alice", "GET", ui, "", 200, "needs at least 2 members", "Maximum 2 (course default)")
+	request("prof", "POST", api, `{"action":"update","team_id":1,"min_team_size":null}`, 200, `"max_team_size":null`)
 	request("prof", "POST", api, `{"action":"rename","team_id":1,"name":"bad-"}`, 400, "lowercase")
 	if strings.Contains(request(
 		"alice", "GET", ui, "", 200, "CS1 · Systems",
@@ -146,12 +157,15 @@ func TestTeamWorkflow(t *testing.T) {
 	request("prof", "PUT", "/api/courses/1", `{"add_drop_deadline":"2020-01-01T00:00:00Z","team_lock_date":"2020-02-01T00:00:00Z"}`, 200)
 	request("bob", "POST", api, `{"action":"accept","team_id":1}`, 409)
 	request("alice", "POST", api, `{"action":"leave","team_id":1}`, 409)
+	request("prof", "POST", api, `{"action":"update","team_id":1,"max_team_size":3}`, 200, `"max_team_size":3`)
+	request("admin", "POST", ui, "action=update&team_id=1&max_team_size=", 303)
 	request("prof", "POST", ui, "action=add&team_id=1&username=bob", 303)
 	request("admin", "POST", ui, "action=remove&team_id=1&student_id=2", 303)
 	request("prof", "PUT", "/api/courses/1", `{"clear_team_lock":true}`, 200)
 	request("alice", "POST", ui, "action=leave&team_id=1", 303)
 	request("admin", "POST", ui, "action=disband&team_id=1", 303)
 	request("prof", "GET", api, "", 200, "disbanded")
+	request("prof", "POST", api, `{"action":"update","team_id":1,"min_team_size":2}`, 409)
 	request("prof", "PUT", "/api/courses/1", `{"min_team_size":2,"team_formation_policy":"instructor"}`, 200)
 	request("alice", "POST", api, `{"action":"create","name":"beta"}`, 403)
 	request("prof", "POST", ui, "action=create&name=alpha", 303)

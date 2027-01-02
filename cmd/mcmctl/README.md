@@ -452,6 +452,25 @@ Choose the appropriate action for the team state from `team finalize blue-team`,
 `team approve blue-team`, or `team reject blue-team`. Finalized membership edits keep the
 team finalized. Replacement works even if minimum and maximum are equal.
 
+### Team size exceptions
+
+Course managers can override either limit, including after the formation
+deadline. Omitted limits stay unchanged. Clear an override to follow the
+course default again. The MIN and MAX columns mark inherited values with
+`(course)`. JSON shows `null` for inherited limits.
+
+```sh
+mcmctl team update beta --min-size 2
+mcmctl team update gamma --max-size 7
+mcmctl team update delta --min-size 2 --max-size 2
+mcmctl team update beta --clear-min-size
+mcmctl team update delta --clear-min-size --clear-max-size
+```
+
+The effective range must fit current members. Forming teams may be below
+the minimum. Changing the effective minimum resets readiness on unfinished
+teams and returns pending teams to forming.
+
 ### Provisioners and resource sets
 
 Admins can inspect the configuration schemas and manage provisioners.

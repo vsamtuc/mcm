@@ -117,6 +117,22 @@ func (h *coursePageHandler) teamPage(w http.ResponseWriter, r *http.Request, cid
 				*target = id
 			}
 		}
+		if m.Action == "update" {
+			for key, field := range map[string]*course.SizeChange{"min_team_size": &m.MinTeamSize, "max_team_size": &m.MaxTeamSize} {
+				if !r.PostForm.Has(key) {
+					continue
+				}
+				field.Set = true
+				if raw := r.PostFormValue(key); raw != "" {
+					n, err := strconv.Atoi(raw)
+					if err != nil {
+						writeError(w, 400, "invalid team size")
+						return
+					}
+					field.Value = &n
+				}
+			}
+		}
 		if r.PostForm.Has("username") {
 			_, err = h.service.ChangeTeamByUsername(ctx, cid, m, r.PostFormValue("username"))
 		} else {
@@ -126,7 +142,7 @@ func (h *coursePageHandler) teamPage(w http.ResponseWriter, r *http.Request, cid
 			http.Redirect(w, r, fmt.Sprintf("/courses/%d/teams", cid), http.StatusSeeOther)
 			return
 		}
-		if !teamConflict(err) && !errors.Is(err, course.ErrTeamInput) && !errors.Is(err, course.ErrInvalidTeamName) {
+		if !teamConflict(err) && !errors.Is(err, course.ErrTeamSize) && !errors.Is(err, course.ErrTeamInput) && !errors.Is(err, course.ErrInvalidTeamName) {
 			handleCourseError(w, err)
 			return
 		}

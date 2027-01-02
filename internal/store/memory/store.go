@@ -166,11 +166,14 @@ func (s *Store) UpdateCourse(ctx context.Context, id int64, input course.UpdateC
 	if input.Instructors != nil {
 		c.Instructors = append([]course.Instructor(nil), (*input.Instructors)...)
 	}
-	if s.courses[id].TeamPolicy != c.TeamPolicy || s.courses[id].MinTeamSize != c.MinTeamSize {
+	old := s.courses[id]
+	if old.TeamPolicy != c.TeamPolicy || old.MinTeamSize != c.MinTeamSize {
 		for tid, t := range s.teams {
 			if t.CourseID == id && (t.Status == course.Forming || t.Status == course.Pending) {
-				t.Status = course.Forming
-				t.Ready = nil
+				if old.TeamPolicy == c.TeamPolicy && t.Minimum(old) == t.Minimum(c) {
+					continue
+				}
+				t.ResetConsent()
 				if c.TeamPolicy == course.InstructorPolicy {
 					t.Invitations = nil
 				}

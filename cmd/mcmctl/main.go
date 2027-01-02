@@ -31,6 +31,7 @@ func main() {
 }
 
 type cli struct {
+	selectedCourse                course.Course
 	ctx                           context.Context
 	out, diagnostics              io.Writer
 	base, token, dev              string

@@ -148,6 +148,18 @@ as `cancelled`. Leaving a team never restores an invitation.
 | `finalized` | Managers can change membership within size bounds. No reopening. |
 | `disbanded` | Terminal. Members remain in history and can join other teams. |
 
+Each team inherits the current course minimum and maximum independently
+unless a manager sets a team override. Managers can edit either limit
+after the formation deadline. Course and team updates validate the resulting
+ranges under the course lock. The minimum must be positive and cannot exceed
+the maximum. Only forming teams may be below their minimum. Disbanded teams
+are excluded from validation.
+
+Changes to the effective minimum clear readiness on unfinished teams and
+return pending teams to forming. A change to the course formation policy
+does the same for all unfinished teams. A maximum change alone preserves
+readiness. Finalized teams stay finalized.
+
 Any current team can be disbanded after release of its resources. No timer
 changes team status. Membership changes clear consent, tracked through
 `team_memberships.ready_at`. An atomic replacement handles fixed-size teams.

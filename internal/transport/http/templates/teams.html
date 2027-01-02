@@ -4,7 +4,7 @@
   {{else}}<a class="link" href="/enroll">My courses</a>{{end}}
   <h1 class="text-3xl font-bold">Teams</h1>
   <div class="space-y-1">
-    <p><strong>{{.Course.Code}} · {{.Course.Title}}</strong> · {{.Course.Term}} · {{.Course.MinTeamSize}}–{{.Course.MaxTeamSize}} students per team</p>
+    <p><strong>{{.Course.Code}} · {{.Course.Title}}</strong> · {{.Course.Term}} · {{.Course.MinTeamSize}}–{{.Course.MaxTeamSize}} students per team by default</p>
     <p>{{if eq .Course.TeamPolicy "instructor"}}Instructors assign members and finalize teams.
       {{else if eq .Course.TeamPolicy "approval"}}When everyone is ready, an instructor reviews the team.
       {{else}}When everyone is ready, the team is finalized.{{end}}</p>
@@ -72,6 +72,8 @@
   {{end}}
   {{range .Teams}}
     {{$team := .}}
+    {{$min := .Minimum $.Course}}
+    {{$max := .Maximum $.Course}}
     {{$forming := eq .Status "forming"}}
     {{$current := ne .Status "disbanded"}}
     {{$studentEdit := and $.Student $.Open $forming}}
@@ -80,8 +82,29 @@
         <h2 class="text-xl font-semibold">{{.Name}} · #{{.ID}}</h2>
         <span class="badge badge-outline">{{.Status}}</span>
       </header>
+      {{if $current}}
+        <p>Minimum {{$min}} {{if not .MinTeamSize}}(course default){{end}} · Maximum {{$max}} {{if not .MaxTeamSize}}(course default){{end}}</p>
+        {{if $.Staff}}
+          <details>
+            <summary class="cursor-pointer">Edit team size</summary>
+            <p class="text-sm mt-2">Leave a field blank to use the course default. Changing the effective minimum resets readiness for teams still forming or awaiting approval.</p>
+            <form method="post" class="flex flex-wrap items-end gap-3 mt-2">
+              <input type="hidden" name="team_id" value="{{.ID}}">
+              <label>Minimum
+                <input class="input input-bordered block" type="number" min="1" name="min_team_size"
+                  placeholder="Course default ({{$.Course.MinTeamSize}})" value="{{with .MinTeamSize}}{{.}}{{end}}">
+              </label>
+              <label>Maximum
+                <input class="input input-bordered block" type="number" min="1" name="max_team_size"
+                  placeholder="Course default ({{$.Course.MaxTeamSize}})" value="{{with .MaxTeamSize}}{{.}}{{end}}">
+              </label>
+              <button class="btn" name="action" value="update">Save team size</button>
+            </form>
+          </details>
+        {{end}}
+      {{end}}
       {{if or $.Staff $.HasTeam}}
-        <h3 class="font-semibold">Members ({{len .Members}}/{{$.Course.MaxTeamSize}})</h3>
+        <h3 class="font-semibold">Members ({{len .Members}}/{{$max}})</h3>
         {{range .Members}}
           <div class="flex flex-wrap items-center justify-between gap-2">
             <span>{{with index $.Names .}}{{.}}{{else}}Former student #{{.}}{{end}}{{if and $.Student (eq $.AcademicID .)}} (you){{end}}
@@ -94,7 +117,7 @@
                   <input class="input input-bordered input-sm" list="unassigned" autocomplete="off" name="username" aria-label="Replacement student username" placeholder="Student username" required>
                   <button class="btn btn-sm" name="action" value="replace">Replace</button>
                 </form>
-                {{if or (ne $team.Status "finalized") (gt (len $team.Members) $.Course.MinTeamSize)}}
+                {{if or (ne $team.Status "finalized") (gt (len $team.Members) $min)}}
                   <form method="post">
                     <input type="hidden" name="team_id" value="{{$team.ID}}">
                     <input type="hidden" name="student_id" value="{{.}}">
@@ -115,7 +138,7 @@
             {{end}}
           </form>
         {{end}}
-        {{if and $current (or $studentEdit $.Staff) (lt (len .Members) $.Course.MaxTeamSize)}}
+        {{if and $current (or $studentEdit $.Staff) (lt (len .Members) $max)}}
           <form method="post" class="flex flex-wrap items-end gap-3">
             <input type="hidden" name="team_id" value="{{.ID}}">
             <label>Student username <input class="input input-bordered" {{if $.Staff}}list="unassigned"{{end}} autocomplete="off" name="username" required></label>
@@ -123,7 +146,7 @@
             {{else}}<button class="btn" name="action" value="invite">Invite student</button>{{end}}
           </form>
         {{end}}
-        {{if and $forming (not (.InRange $.Course))}}<p>The team needs at least {{$.Course.MinTeamSize}} members to finalize.</p>{{end}}
+        {{if and $forming (not (.InRange $.Course))}}<p>The team needs at least {{$min}} members to finalize.</p>{{end}}
         {{if and $.Staff $current}}
           <form method="post" class="flex flex-wrap items-center gap-3">
             <input type="hidden" name="team_id" value="{{.ID}}">
