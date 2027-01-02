@@ -46,12 +46,11 @@ func (c *cli) passwordRequest(path string, stdin bool) error {
 	return c.request("PUT", path, map[string]string{"password": password}, nil)
 }
 
-func (c *cli) enroll(a []string) error {
-	if len(a) < 1 || !number(a[0]) || len(a) > 2 || len(a) == 2 && a[1] != "--password-stdin" {
-		return errors.New("usage: mcmctl enroll COURSE [--password-stdin]")
+func (c *cli) enroll(path string, a []string) error {
+	if len(a) > 1 || len(a) == 1 && a[0] != "--password-stdin" {
+		return errors.New("usage: mcmctl --course CODE enroll [--password-stdin]")
 	}
-	path := "/api/me/courses/" + a[0]
-	if len(a) == 2 {
+	if len(a) == 1 {
 		return c.passwordRequest(path, true)
 	}
 	err := c.request("PUT", path, nil, nil)
@@ -83,6 +82,6 @@ func (c *cli) changePassword(path string, args []string) error {
 	case len(args) == 1 && args[0] == "--clear":
 		return c.request("DELETE", path, nil, nil)
 	default:
-		return errors.New("usage: mcmctl course password ID [--show | --password-stdin | --clear]")
+		return errors.New("usage: mcmctl course password [--show | --password-stdin | --clear]")
 	}
 }

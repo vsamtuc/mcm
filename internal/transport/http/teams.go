@@ -16,6 +16,7 @@ import (
 )
 
 func registerTeamRoutes(mux *http.ServeMux, h *coursePageHandler) {
+	mux.HandleFunc("GET /api/courses/{id}/teams/invitations", withCourseID(h.teamInvitations))
 	mux.HandleFunc("GET /api/courses/{id}/teams", withCourseID(func(w http.ResponseWriter, r *http.Request, id int64) {
 		teams, err := h.service.ListTeams(r.Context(), id)
 		if err != nil {
@@ -25,14 +26,24 @@ func registerTeamRoutes(mux *http.ServeMux, h *coursePageHandler) {
 		writeJSON(w, http.StatusOK, teams)
 	}))
 	mux.HandleFunc("POST /api/courses/{id}/teams", withCourseID(func(w http.ResponseWriter, r *http.Request, id int64) {
-		var change course.TeamChange
+		var change course.TeamChangeRequest
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&change) != nil || dec.Decode(new(any)) != io.EOF {
 			writeError(w, 400, "invalid team change")
 			return
 		}
-		team, err := h.service.ChangeTeam(r.Context(), id, change)
+		var team course.Team
+		var err error
+		if change.Username != "" {
+			if (change.Action != "invite" && change.Action != "cancel") || change.StudentID != 0 {
+				writeError(w, 400, "use username instead of student_id for invite or cancel")
+				return
+			}
+			team, err = h.service.ChangeTeamByUsername(r.Context(), id, change.TeamChange, change.Username)
+		} else {
+			team, err = h.service.ChangeTeam(r.Context(), id, change.TeamChange)
+		}
 		if err != nil {
 			handleCourseError(w, err)
 			return
@@ -41,6 +52,30 @@ func registerTeamRoutes(mux *http.ServeMux, h *coursePageHandler) {
 	}))
 	mux.HandleFunc("GET /courses/{id}/teams", withCourseID(h.teamPage))
 	mux.HandleFunc("POST /courses/{id}/teams", withCourseID(h.teamPage))
+}
+
+func (h *coursePageHandler) teamInvitations(w http.ResponseWriter, r *http.Request, cid int64) {
+	q := r.URL.Query()
+	direction := q.Get("direction")
+	if direction != "incoming" && direction != "outgoing" {
+		writeError(w, 400, "expected incoming or outgoing direction")
+		return
+	}
+	var tid int64
+	if q.Has("team_id") {
+		var err error
+		tid, err = strconv.ParseInt(q.Get("team_id"), 10, 64)
+		if direction != "outgoing" || err != nil || tid <= 0 {
+			writeError(w, 400, "expected a positive team ID for outgoing invitations only")
+			return
+		}
+	}
+	invitations, err := h.service.ListTeamInvitations(r.Context(), cid, tid, direction == "incoming")
+	if err != nil {
+		handleCourseError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, invitations)
 }
 
 type personalSet struct {

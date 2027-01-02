@@ -47,8 +47,8 @@ func TestNamespaceLive(t *testing.T) {
 	}
 	code := "test" + uuid.NewString()[:8]
 	st, svc, call := liveCluster(t, vault, create, code, "student")
-	call("professor", "resource create-set 1 2 --owner student --provisioner 2")
-	call("student", "resource acquire 1 1")
+	call("professor", "resource create-set 2 --owner student --provisioner 2")
+	call("student", "resource acquire 1")
 	item, err := st.GetResource(t.Context(), 1)
 	if err != nil {
 		t.Fatal(err)
@@ -61,10 +61,10 @@ func TestNamespaceLive(t *testing.T) {
 	if err = svc.ProcessResource(t.Context(), 1); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(call("student", "resource grants 1"), spec.Name) {
+	if !strings.Contains(call("student", "resource grants"), spec.Name) {
 		t.Error("missing namespace in grant list")
 	}
-	call("student", "resource release 1 1 --yes")
+	call("student", "resource release 1 --yes")
 	for range 45 {
 		if err = svc.ProcessResource(t.Context(), 1); err != nil {
 			t.Fatal(err)
@@ -99,6 +99,7 @@ func liveCluster(
 	}
 	server := httptest.NewServer(devel.New(devel.Config{}).Wrap(mux))
 	t.Cleanup(server.Close)
+	t.Setenv("MCM_COURSE", code)
 	t.Setenv("MCM_URL", server.URL)
 	t.Setenv("MCM_TOKEN", "")
 	call := func(role, command string) string {
@@ -127,6 +128,6 @@ func liveCluster(
 	call("professor", "course create --code "+code+
 		" --title Test --term Fall --deadline "+
 		time.Now().UTC().Add(time.Hour).Format(time.RFC3339))
-	call("student", "enroll 1")
+	call("student", "enroll")
 	return st, svc, call
 }

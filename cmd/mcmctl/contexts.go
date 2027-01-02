@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/vsamtuc/mcm/pkg/naming"
 	"gopkg.in/yaml.v3"
 )
 
@@ -36,6 +37,7 @@ type userConfig struct {
 }
 
 type namedContext struct {
+	Course string `yaml:"course,omitempty" json:"course,omitempty"`
 	Name   string `yaml:"name" json:"name"`
 	Server string `yaml:"server" json:"server"`
 	User   string `yaml:"user" json:"user"`
@@ -88,6 +90,9 @@ func (cfg *configuration) validate() error {
 		if !validName.MatchString(item.Name) || names[item.Name] || !servers[item.Server] || item.User == "" || users[strings.ToLower(item.User)] != item.User {
 			return errors.New("invalid context, duplicate name or unknown server/user in MCM config")
 		}
+		if item.Course != "" && !naming.ValidCourseCode(item.Course) {
+			return fmt.Errorf("invalid course code in context %q", item.Name)
+		}
 		if other := bindings[item.User]; other != "" && other != item.Server {
 			return errors.New("use separate credential names for different servers")
 		}
@@ -127,7 +132,7 @@ func (c *cli) configCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	if len(args) == 2 && args[0] == "use-context" {
+	if len(args) == 2 && (args[0] == "use-context" || args[0] == "set-course") {
 		unlock, err := lockFile(c.ctx, path)
 		if err != nil {
 			return err
@@ -137,10 +142,31 @@ func (c *cli) configCommand(args []string) error {
 		if err != nil {
 			return err
 		}
-		if _, _, err := cfg.lookup(args[1]); err != nil {
-			return err
+		if args[0] == "use-context" {
+			if _, _, err := cfg.lookup(args[1]); err != nil {
+				return err
+			}
+			cfg.Current = args[1]
+		} else {
+			name := c.contextName
+			if name == "" {
+				name = cfg.Current
+			}
+			if _, _, err := cfg.lookup(name); err != nil {
+				return err
+			}
+			code := args[1]
+			if code == "--clear" {
+				code = ""
+			} else if !naming.ValidCourseCode(code) {
+				return errors.New("expected course code or --clear")
+			}
+			for i, item := range cfg.Contexts {
+				if item.Name == name {
+					cfg.Contexts[i].Course = code
+				}
+			}
 		}
-		cfg.Current = args[1]
 		data, err := yaml.Marshal(cfg)
 		if err != nil {
 			return err
@@ -151,7 +177,7 @@ func (c *cli) configCommand(args []string) error {
 		return c.success()
 	}
 	if len(args) != 1 || args[0] != "get-contexts" {
-		return errors.New("usage: mcmctl config get-contexts | use-context NAME")
+		return errors.New("usage: mcmctl config get-contexts | use-context NAME | set-course CODE or --clear")
 	}
 	cfg, err := readConfig(path)
 	if err != nil {
@@ -164,13 +190,13 @@ func (c *cli) configCommand(args []string) error {
 		}{cfg.Current, cfg.Contexts})
 	}
 	w := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "CURRENT\tNAME\tSERVER\tUSER")
+	fmt.Fprintln(w, "CURRENT\tNAME\tSERVER\tUSER\tCOURSE")
 	for _, item := range cfg.Contexts {
 		mark := ""
 		if item.Name == cfg.Current {
 			mark = "*"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", mark, item.Name, item.Server, item.User)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", mark, item.Name, item.Server, item.User, item.Course)
 	}
 	return w.Flush()
 }
@@ -241,6 +267,9 @@ func (c *cli) selectContext() error {
 		client := *transport
 		client.Transport = tr
 		c.client = &client
+	}
+	if c.courseCode == "" {
+		c.courseCode = item.Course
 	}
 	c.base = srv.Server
 	c.server = &srv

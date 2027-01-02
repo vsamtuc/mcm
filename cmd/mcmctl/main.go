@@ -21,83 +21,6 @@ import (
 	"github.com/vsamtuc/mcm/pkg/course"
 )
 
-const usage = `Usage: mcmctl [--url URL] [--context NAME] [--json] COMMAND
-
-  completion bash                              Print the Bash completion script
-  config get-contexts                          List contexts in ~/.mcm/config.yaml
-  config use-context NAME                      Select the default context
-  login [--context NAME] [--offline] [--device] [--issuer URL] [--client-id mcm]
-      Use --offline to request persistent Keycloak access.
-      Use --device to sign in on another device. Set MCM_ISSUER or --issuer.
-  token                                        Print the saved session's access token, refreshing if needed
-  logout [--context NAME]                      Revoke and remove the selected session
-  dashboard                                    Show identity, roles, academic ID and courses
-  version [--server]                           Show the CLI or server version
-  health                                       Check API readiness
-
-  import FILE|-                                Create from a YAML or JSON manifest
-  course export ID-or-CODE                     Includes the enrollment password if set
-  provisioner export ID-or-NAME                Admin only, credentials omitted
-
-  course list | get ID
-  course mine                                  Enrolled courses, managed courses, or all for admins
-  course available                             Open courses you can join (students only)
-  course create --code CODE --title TITLE --term TERM --deadline RFC3339 [--password | --password-stdin]
-  course update ID [--code CODE] [--title TITLE] [--term TERM] [--deadline RFC3339]
-  Course create/update also accept --team-policy student|approval|instructor,
-  --min-team-size N, --max-team-size N and --team-lock RFC3339 (none to clear on update)
-  course activate ID | course deactivate ID
-  course password ID [--show | --password-stdin | --clear]
-  course delete ID --yes
-  instructor add COURSE PROFESSOR [primary|assistant]
-  instructor remove COURSE PROFESSOR
-
-  enroll COURSE [--password-stdin] | withdraw COURSE
-  roster list COURSE [--unassigned]
-  roster add COURSE STUDENT | roster remove COURSE STUDENT
-
-  provisioner types|list
-  provisioner get|health ID
-  provisioner create TYPE NAME [--spec FILE|-]
-  provisioner update ID [--name NAME] [--spec FILE|-]
-  provisioner remove ID --yes
-  resource provisioners COURSE CLASS
-  resource classes
-  resource sets COURSE
-  resource grants COURSE
-  resource kubeconfig COURSE GRANT  (prints private Kubernetes configuration)
-  resource secrets COURSE GRANT  (prints private credentials)
-  resource acquire COURSE SET [--for USERNAME]
-  resource release-all COURSE [--yes]  (preview without --yes)
-  resource release COURSE GRANT [--cascade] --yes
-  resource rename-set COURSE SET NAME
-  resource remove-set COURSE SET [--cascade] --yes  (deletes all resources in the set)
-  resource schema CLASS set|resource|status|secrets
-  resource create-set COURSE CLASS [--name NAME] [--owner team|student|student-in-team]
-      [--depends NAME=SET]... [--provisioner ID] [--expires-at RFC3339] [--limit N] [--spec FILE|-]
-  team list COURSE [--status forming|pending|finalized|disbanded]
-  team get COURSE TEAM
-  team create COURSE NAME
-  team invite|cancel COURSE TEAM STUDENT
-  team accept|decline|leave COURSE TEAM
-  team add|remove COURSE TEAM STUDENT
-  team rename COURSE TEAM NAME
-  team ready|unready COURSE TEAM
-  team approve|reject|finalize COURSE TEAM
-  team replace COURSE TEAM OLD_STUDENT NEW_STUDENT
-  team disband COURSE TEAM --yes
-  team acquire COURSE TEAM SET
-  team release COURSE TEAM RESOURCE [--cascade] --yes
-
-  user get USERNAME
-  user grant UUID student|professor|admin
-  user revoke UUID professor|admin
-
-Set MCM_URL for the server and MCM_TOKEN for noninteractive authentication.
-Use MCM_DEV_USER only with the simulated local server. Global flags come first.
-Course, professor and student IDs are numbers. Admin grants full realm access.
-`
-
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
@@ -113,6 +36,7 @@ type cli struct {
 	base, token, dev        string
 	json                    bool
 	contextName, credential string
+	courseCode              string
 	server                  *serverConfig
 	client                  *http.Client
 }
@@ -123,23 +47,39 @@ func run(ctx context.Context, args []string, out, diagnostics io.Writer) error {
 	flags.SetOutput(diagnostics)
 	flags.StringVar(&c.base, "url", os.Getenv("MCM_URL"), "MCM API base URL")
 	c.contextFlag(flags)
+	flags.Func("course", "course code", func(code string) error {
+		if code == "" || c.courseCode != "" {
+			return errors.New("provide a single nonempty course code")
+		}
+		c.courseCode = code
+		return nil
+	})
 	flags.BoolVar(&c.json, "json", false, "machine-readable JSON")
 	showVersion := flags.Bool("version", false, "print the CLI version and exit")
-	flags.Usage = func() { fmt.Fprint(out, usage) }
+	flags.Usage = func() { printHelpIndex(out) }
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
 		}
 		return err
 	}
+	if c.courseCode == "" {
+		c.courseCode = os.Getenv("MCM_COURSE")
+	}
 	args = flags.Args()
 	if *showVersion || (len(args) == 1 && args[0] == "version") {
 		return c.printVersion(version.Current())
 	}
 	serverVersion := len(args) == 2 && args[0] == "version" && args[1] == "--server"
-	if len(args) == 0 || args[0] == "help" || args[len(args)-1] == "--help" || args[len(args)-1] == "-h" {
-		flags.Usage()
+	if len(args) == 0 {
+		printHelpIndex(out)
 		return nil
+	}
+	if args[0] == "help" {
+		return printHelp(out, args[1:])
+	}
+	if last := args[len(args)-1]; last == "-h" || last == "--help" {
+		return printHelp(out, helpPath(args[:len(args)-1]))
 	}
 	if args[0] == "completion" {
 		return completion(out, args[1:])

@@ -31,7 +31,7 @@ Builds without version information report `devel`.
 ## Reusable course definitions
 
 Start with the [example course](examples/course.yaml) or export an existing
-course to YAML with `mcmctl course export CODE > course.yaml`. **This file
+course to YAML with `mcmctl --course CODE course export > course.yaml`. **This file
 includes the enrollment password if set.** Edit the code,
 term and deadlines, then run `mcmctl import course.yaml`. See the
 [manifest guide](cmd/mcmctl/README.md#manifests) for JSON, dependencies,
@@ -41,7 +41,7 @@ When creating a resource set on the course page, switch between Fields,
 JSON and YAML. The editor uses the driver's set schema. Every resource set
 has a unique name within its course. Leave the field blank for a class-based
 name such as `namespace` or `namespace-2`. Use **Rename** on the course page
-or `mcmctl resource rename-set COURSE SET NAME` to change it. Renaming keeps
+or `mcmctl --course CODE resource rename-set SET NAME` to change it. Renaming keeps
 existing resources and dependencies intact.
 
 The API returns both `id` and `name` on set creation. To rename a set, send
@@ -67,7 +67,11 @@ for passing credentials to scripts. On an existing realm, complete the
 [CLI setup](deploy/kustomize/README.md#cli-login) once before login.
 For multiple accounts or persistent access, see
 [named contexts and offline login](cmd/mcmctl/README.md#named-contexts-and-offline-login).
-Run `bin/mcmctl help` for all commands.
+Select a course with `--course CODE`, `MCM_COURSE` or `mcmctl config set-course CODE`.
+Students can use `mcmctl team get` to see their team in the selected course.
+See the [course guide](cmd/mcmctl/README.md#work-with-courses) for examples.
+Run `bin/mcmctl help` for the index, `bin/mcmctl help team` for a topic or
+`bin/mcmctl help all` for the full reference.
 
 ## Local development
 

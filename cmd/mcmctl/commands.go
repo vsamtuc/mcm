@@ -6,9 +6,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/url"
-
 	"maps"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/vsamtuc/mcm/pkg/application"
 	"github.com/vsamtuc/mcm/pkg/course"
+	"github.com/vsamtuc/mcm/pkg/naming"
 	"github.com/vsamtuc/mcm/pkg/resource"
 )
 
@@ -31,11 +31,36 @@ func number(s string) bool {
 	return err == nil && n > 0 && strconv.FormatInt(n, 10) == s
 }
 
+func (c *cli) requireCourse() error {
+	if !naming.ValidCourseCode(c.courseCode) {
+		return errors.New("select a course code with --course CODE, MCM_COURSE or config set-course CODE")
+	}
+	return nil
+}
+
+// Resolve against the full catalog, including courses a student can still join.
+// Never cache an ID across invocations because codes can be reassigned.
+func (c *cli) courseID() (string, error) {
+	if err := c.requireCourse(); err != nil {
+		return "", err
+	}
+	var catalog []course.Course
+	if err := c.do("GET", "/api/courses", nil, &catalog); err != nil {
+		return "", err
+	}
+	for _, item := range catalog {
+		if item.Code == c.courseCode && item.ID > 0 {
+			return strconv.FormatInt(item.ID, 10), nil
+		}
+	}
+	return "", fmt.Errorf("unknown course %q, check mcmctl course list", c.courseCode)
+}
+
 func (c *cli) command(a []string) error {
 	if len(a) == 2 && a[0] == "import" {
 		return c.importManifest(a[1])
 	}
-	if len(a) == 3 && (a[0] == "course" || a[0] == "provisioner") && a[1] == "export" {
+	if len(a) == 3 && a[0] == "provisioner" && a[1] == "export" {
 		return c.exportManifest(a[0], a[2])
 	}
 	switch a[0] {
@@ -45,76 +70,7 @@ func (c *cli) command(a []string) error {
 		if len(a) == 2 && a[1] == "classes" {
 			return c.request("GET", "/api/resource-classes", nil, &[]resource.ResourceClass{})
 		}
-		if len(a) < 3 || !number(a[2]) {
-			break
-		}
-		if a[1] == "provisioners" && len(a) == 4 && number(a[3]) {
-			return c.request("GET", "/api/courses/"+a[2]+"/provisioners?class_id="+a[3], nil, &[]resource.ProvisionerInfo{})
-		}
-		path := "/api/courses/" + a[2] + "/team-sets"
-		grants := "/api/courses/" + a[2] + "/grants"
-		if a[1] == "grants" && len(a) == 3 {
-			return c.request("GET", grants, nil, &[]resource.Grant{})
-		}
-		if (a[1] == "secrets" || a[1] == "kubeconfig") && len(a) == 4 && number(a[3]) {
-			var secret json.RawMessage
-			if err := c.do("POST", grants+"/"+a[3]+"/secrets", nil, &secret); err != nil {
-				return err
-			}
-			if a[1] == "kubeconfig" {
-				var credentials struct{ Kubeconfig json.RawMessage }
-				if json.Unmarshal(secret, &credentials) != nil || len(credentials.Kubeconfig) == 0 {
-					return errors.New("grant has no kubeconfig")
-				}
-				secret = credentials.Kubeconfig
-			}
-			return json.NewEncoder(c.out).Encode(secret)
-		}
-		if a[1] == "acquire" && len(a) >= 4 && number(a[3]) {
-			var input any
-			if len(a) != 4 {
-				if len(a) != 6 || a[4] != "--for" || strings.TrimSpace(a[5]) == "" {
-					return errors.New("use resource acquire COURSE SET [--for USERNAME]")
-				}
-				input = map[string]string{"username": a[5]}
-			}
-			return c.request("POST", path+"/"+a[3]+"/acquire", input, &resource.Grant{})
-		}
-		if a[1] == "release-all" {
-			if len(a) != 3 && (len(a) != 4 || a[3] != "--yes") {
-				return errors.New("use resource release-all COURSE [--yes]")
-			}
-			endpoint := grants + "/release-all"
-			var plan resource.ReleasePlan
-			if err := c.do("GET", endpoint, nil, &plan); err != nil {
-				return err
-			}
-			if len(a) == 3 {
-				if c.json {
-					return json.NewEncoder(c.out).Encode(plan)
-				}
-				_, err := fmt.Fprintf(c.out, "Course %s · Grants to release across all students and teams · %d. Resource sets will remain. Use --yes to release all current grants.\n", a[2], plan.Count)
-				return err
-			}
-			return c.request("POST", endpoint, map[string]any{"confirm": true, "count": plan.Count, "snapshot": plan.Snapshot}, nil)
-		}
-		if a[1] == "remove-set" || a[1] == "release" {
-			if len(a) < 4 || !number(a[3]) || !confirmed(a[4:]) {
-				return fmt.Errorf("use resource %s COURSE ID [--cascade] --yes", a[1])
-			}
-			if a[1] == "release" {
-				path = grants
-			}
-			path += "/" + a[3]
-			if len(a) == 6 {
-				path += "?cascade=true"
-			}
-			return c.request("DELETE", path, nil, nil)
-		}
-		if a[1] == "sets" && len(a) == 3 {
-			return c.request("GET", path, nil, &[]resource.TeamSet{})
-		}
-		if a[1] == "schema" && len(a) == 4 {
+		if len(a) == 4 && a[1] == "schema" && number(a[2]) {
 			switch a[3] {
 			case "set", "resource", "status", "secrets":
 			default:
@@ -130,14 +86,87 @@ func (c *cli) command(a []string) error {
 			}
 			return enc.Encode(doc)
 		}
-		if a[1] == "rename-set" && len(a) == 5 && number(a[3]) {
-			return c.request("PUT", path+"/"+a[3]+"/name", map[string]string{"name": a[4]}, nil)
+		if len(a) < 2 || a[1] == "schema" || a[1] == "classes" {
+			break
 		}
-		if a[1] == "create-set" && len(a) >= 4 && number(a[3]) {
-			class, _ := strconv.ParseInt(a[3], 10, 64)
+		id, err := c.courseID()
+		if err != nil {
+			return err
+		}
+		if a[1] == "provisioners" && len(a) == 3 && number(a[2]) {
+			return c.request("GET", "/api/courses/"+id+"/provisioners?class_id="+a[2], nil, &[]resource.ProvisionerInfo{})
+		}
+		path := "/api/courses/" + id + "/team-sets"
+		grants := "/api/courses/" + id + "/grants"
+		if a[1] == "grants" && len(a) == 2 {
+			return c.request("GET", grants, nil, &[]resource.Grant{})
+		}
+		if (a[1] == "secrets" || a[1] == "kubeconfig") && len(a) == 3 && number(a[2]) {
+			var secret json.RawMessage
+			if err := c.do("POST", grants+"/"+a[2]+"/secrets", nil, &secret); err != nil {
+				return err
+			}
+			if a[1] == "kubeconfig" {
+				var credentials struct{ Kubeconfig json.RawMessage }
+				if json.Unmarshal(secret, &credentials) != nil || len(credentials.Kubeconfig) == 0 {
+					return errors.New("grant has no kubeconfig")
+				}
+				secret = credentials.Kubeconfig
+			}
+			return json.NewEncoder(c.out).Encode(secret)
+		}
+		if a[1] == "acquire" && len(a) >= 3 && number(a[2]) {
+			var input any
+			if len(a) != 3 {
+				if len(a) != 5 || a[3] != "--for" || strings.TrimSpace(a[4]) == "" {
+					return errors.New("use resource acquire SET [--for USERNAME]")
+				}
+				input = map[string]string{"username": a[4]}
+			}
+			return c.request("POST", path+"/"+a[2]+"/acquire", input, &resource.Grant{})
+		}
+		if a[1] == "release-all" {
+			if len(a) != 2 && (len(a) != 3 || a[2] != "--yes") {
+				return errors.New("use resource release-all [--yes]")
+			}
+			endpoint := grants + "/release-all"
+			var plan resource.ReleasePlan
+			if err := c.do("GET", endpoint, nil, &plan); err != nil {
+				return err
+			}
+			if len(a) == 2 {
+				if c.json {
+					return json.NewEncoder(c.out).Encode(plan)
+				}
+				_, err := fmt.Fprintf(c.out, "Course %s · Grants to release across all students and teams · %d. Resource sets will remain. Use --yes to release all current grants.\n", c.courseCode, plan.Count)
+				return err
+			}
+			return c.request("POST", endpoint, map[string]any{"confirm": true, "count": plan.Count, "snapshot": plan.Snapshot}, nil)
+		}
+		if a[1] == "remove-set" || a[1] == "release" {
+			if len(a) < 3 || !number(a[2]) || !confirmed(a[3:]) {
+				return fmt.Errorf("use resource %s ID [--cascade] --yes", a[1])
+			}
+			if a[1] == "release" {
+				path = grants
+			}
+			path += "/" + a[2]
+			if len(a) == 5 {
+				path += "?cascade=true"
+			}
+			return c.request("DELETE", path, nil, nil)
+		}
+		if a[1] == "sets" && len(a) == 2 {
+			return c.request("GET", path, nil, &[]resource.TeamSet{})
+		}
+		if a[1] == "rename-set" && len(a) == 4 && number(a[2]) {
+			return c.request("PUT", path+"/"+a[2]+"/name", map[string]string{"name": a[3]}, nil)
+		}
+		if a[1] == "create-set" && len(a) >= 3 && number(a[2]) {
+			class, _ := strconv.ParseInt(a[2], 10, 64)
 			body := map[string]any{"class_id": class}
 			deps := resource.Bindings{}
-			for args := a[4:]; len(args) > 0; args = args[2:] {
+			for args := a[3:]; len(args) > 0; args = args[2:] {
 				if len(args) < 2 {
 					return errors.New("expected value for option")
 				}
@@ -198,51 +227,68 @@ func (c *cli) command(a []string) error {
 		}
 	case "course":
 		return c.courses(a[1:])
-	case "enroll":
-		return c.enroll(a[1:])
-	case "withdraw":
-		if len(a) == 2 && number(a[1]) {
-			return c.request("DELETE", "/api/me/courses/"+a[1], nil, nil)
+	case "enroll", "withdraw":
+		id, err := c.courseID()
+		if err != nil {
+			return err
+		}
+		path := "/api/me/courses/" + id
+		if a[0] == "enroll" {
+			return c.enroll(path, a[1:])
+		}
+		if len(a) == 1 {
+			return c.request("DELETE", path, nil, nil)
 		}
 	case "roster", "instructor":
-		if len(a) < 3 || !number(a[2]) {
+		if len(a) < 2 {
 			break
 		}
-		path := "/api/courses/" + a[2]
+		id, err := c.courseID()
+		if err != nil {
+			return err
+		}
+		path := "/api/courses/" + id
 		if a[0] == "roster" {
 			path += "/students"
-			if a[1] == "list" && len(a) == 4 && a[3] == "--unassigned" {
+			if a[1] == "list" && len(a) == 3 && a[2] == "--unassigned" {
 				return c.request("GET", path+"?unassigned=true", nil, &[]course.RosterEntry{})
 			}
-			if a[1] == "list" && len(a) == 3 {
+			if a[1] == "list" && len(a) == 2 {
 				return c.request("GET", path, nil, &[]course.RosterEntry{})
 			}
-			if len(a) == 4 && number(a[3]) {
-				if a[1] == "add" {
-					return c.request("PUT", path+"/"+a[3], nil, nil)
+			if len(a) == 3 && (a[1] == "add" || a[1] == "remove") {
+				ref := a[2]
+				if !number(ref) {
+					username, err := studentUsername(ref)
+					if err != nil {
+						return err
+					}
+					ref = "@" + url.PathEscape(username)
 				}
+				method := "PUT"
 				if a[1] == "remove" {
-					return c.request("DELETE", path+"/"+a[3], nil, nil)
+					method = "DELETE"
 				}
+				return c.request(method, path+"/"+ref, nil, nil)
 			}
 			break
 		}
 		path += "/instructors"
-		if len(a) < 4 || !number(a[3]) {
+		if len(a) < 3 || !number(a[2]) {
 			break
 		}
-		if a[1] == "remove" && len(a) == 4 {
-			return c.request("DELETE", path+"/"+a[3], nil, &course.Course{})
+		if a[1] == "remove" && len(a) == 3 {
+			return c.request("DELETE", path+"/"+a[2], nil, &course.Course{})
 		}
-		if a[1] == "add" && len(a) <= 5 {
+		if a[1] == "add" && len(a) <= 4 {
 			role := "primary"
-			if len(a) == 5 {
-				role = a[4]
+			if len(a) == 4 {
+				role = a[3]
 			}
 			if role != "primary" && role != "assistant" {
 				return errors.New("expected primary or assistant")
 			}
-			id, _ := strconv.ParseInt(a[3], 10, 64)
+			id, _ := strconv.ParseInt(a[2], 10, 64)
 			return c.request("POST", path, course.Instructor{ProfessorID: id, Role: role}, &course.Course{})
 		}
 	case "user":
@@ -285,22 +331,32 @@ func (c *cli) courses(a []string) error {
 	if len(a) > 0 && a[0] == "create" {
 		return c.courseFields("POST", root, a[1:])
 	}
-	if len(a) < 2 || !number(a[1]) {
-		return errors.New("expected course command and positive course ID, see mcmctl help")
+	if len(a) == 0 {
+		return errors.New("expected course command, see mcmctl help course")
 	}
-	path := root + "/" + a[1]
+	if a[0] == "export" && len(a) == 1 {
+		if err := c.requireCourse(); err != nil {
+			return err
+		}
+		return c.exportManifest("course", c.courseCode)
+	}
+	id, err := c.courseID()
+	if err != nil {
+		return err
+	}
+	path := root + "/" + id
 	switch a[0] {
 	case "password":
-		return c.changePassword(path, a[2:])
+		return c.changePassword(path, a[1:])
 	case "delete":
-		if len(a) != 3 || a[2] != "--yes" {
+		if len(a) != 2 || a[1] != "--yes" {
 			return errors.New("course deletion removes enrollments and teams, append --yes to confirm")
 		}
 		return c.request("DELETE", path, nil, nil)
 	case "update":
-		return c.courseFields("PUT", path, a[2:])
+		return c.courseFields("PUT", path, a[1:])
 	case "get", "activate", "deactivate":
-		if len(a) != 2 {
+		if len(a) != 1 {
 			break
 		}
 		if a[0] == "get" {
@@ -308,7 +364,7 @@ func (c *cli) courses(a []string) error {
 		}
 		return c.request("PUT", path, map[string]bool{"active": a[0] == "activate"}, &course.Course{})
 	}
-	return errors.New("invalid course arguments, see mcmctl help")
+	return errors.New("invalid course arguments, see mcmctl help course")
 }
 
 func (c *cli) courseFields(method, path string, args []string) error {
@@ -332,7 +388,7 @@ func (c *cli) courseFields(method, path string, args []string) error {
 	fields := map[string]any{}
 	f.Visit(func(v *flag.Flag) { fields[v.Name] = strings.TrimSpace(v.Value.String()) })
 	if f.NArg() != 0 || len(fields) == 0 {
-		return errors.New("expected course fields, see mcmctl help")
+		return errors.New("expected course fields, see mcmctl help course")
 	}
 	for _, key := range []string{"code", "title", "term", "deadline"} {
 		if v, ok := fields[key]; (method == "POST" || ok) && (!ok || v == "") {
@@ -400,7 +456,7 @@ func (c *cli) print(value any) error {
 	}
 	w := tabwriter.NewWriter(c.out, 0, 4, 2, ' ', 0)
 	courses := func(items []course.Course) {
-		fmt.Fprintln(w, "ID\tCODE\tTITLE\tTERM\tSTATUS\tPASSWORD\tADD/DROP (UTC)\tPOLICY\tTEAM SIZE\tTEAM LOCK (UTC)\tINSTRUCTORS")
+		fmt.Fprintln(w, "CODE\tTITLE\tTERM\tSTATUS\tPASSWORD\tADD/DROP (UTC)\tPOLICY\tTEAM SIZE\tTEAM LOCK (UTC)\tINSTRUCTORS")
 		for _, item := range items {
 			status := "inactive"
 			if item.Active {
@@ -418,8 +474,8 @@ func (c *cli) print(value any) error {
 			if item.PasswordRequired {
 				password = "required"
 			}
-			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d-%d\t%s\t%s\n",
-				item.ID, clean(item.Code), clean(item.Title), clean(item.Term), status, password,
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d-%d\t%s\t%s\n",
+				clean(item.Code), clean(item.Title), clean(item.Term), status, password,
 				item.AddDropDeadline.UTC().Format(time.RFC3339), item.TeamPolicy,
 				item.MinTeamSize, item.MaxTeamSize, lock, strings.Join(instructors, ", "))
 		}
@@ -501,10 +557,19 @@ func (c *cli) print(value any) error {
 				item.ID, clean(item.SetName), clean(item.Name), clean(item.Version), item.OwnerType,
 				item.ProvisionerID, item.Limit, count, state, expires, formatBindings(item.Dependencies), cascade)
 		}
+	case *[]course.TeamInvitation:
+		if len(*v) == 0 {
+			fmt.Fprintln(w, "No pending invitations.")
+			break
+		}
+		fmt.Fprintln(w, "TEAM ID\tCOURSE\tTEAM NAME\tINVITEE\tSTUDENT ID")
+		for _, inv := range *v {
+			fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%d\n", inv.TeamID, c.courseCode, clean(inv.TeamName), clean(inv.Username), inv.StudentID)
+		}
 	case *course.Team:
-		printTeams(w, []course.Team{*v})
+		printTeams(w, c.courseCode, []course.Team{*v})
 	case *[]course.Team:
-		printTeams(w, *v)
+		printTeams(w, c.courseCode, *v)
 	case *application.Dashboard:
 		fmt.Fprintf(w, "%s · roles %s\n", clean(v.Username), clean(strings.Join(v.Roles, ", ")))
 		if v.AcademicID != 0 {

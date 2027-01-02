@@ -66,7 +66,7 @@ func (s *Service) ChangeTeamByUsername(ctx context.Context, cid int64, m course.
 		return course.Team{}, err
 	}
 	if actor != 0 {
-		if m.Action != "invite" {
+		if m.Action != "invite" && m.Action != "cancel" {
 			return course.Team{}, course.ErrForbidden
 		}
 		teams, err := s.store.ListTeams(ctx, cid)
@@ -94,7 +94,7 @@ func (s *Service) ChangeTeamByUsername(ctx context.Context, cid int64, m course.
 	switch m.Action {
 	case "replace":
 		m.ReplacementID = id
-	case "add", "invite":
+	case "add", "invite", "cancel":
 		m.StudentID = id
 	default:
 		return course.Team{}, course.ErrTeamInput

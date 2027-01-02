@@ -20,6 +20,7 @@ func TestEnrollmentPassword(t *testing.T) {
 	}
 	server := httptest.NewServer(devel.New(devel.Config{}).Wrap(mux))
 	defer server.Close()
+	t.Setenv("MCM_COURSE", "CS1")
 	t.Setenv("MCM_URL", server.URL)
 	t.Setenv("MCM_TOKEN", "")
 	call := func(role, command, input, want string, success bool) string {
@@ -54,23 +55,23 @@ func TestEnrollmentPassword(t *testing.T) {
 	const create = "course create --code CS1 --title Lab --term Spring --deadline 2099-01-01T00:00:00Z"
 	call("professor", create+" --password-stdin", "first-secret\n", "required", true)
 	call("student", "--json course available", "", `"password_required":true`, true)
-	call("student", "enroll 1", "", "--password-stdin", false)
-	call("student", "enroll 1 --password-stdin", "wrong-secret\n", "403", false)
-	call("student", "enroll 1 --password-stdin", "first-secret\r\n", "OK", true)
-	call("professor", "course password 1 --password-stdin", "\n", "nonblank", false)
-	call("professor", "course password 1 --password-stdin", "second-secret", "OK", true)
+	call("student", "enroll", "", "--password-stdin", false)
+	call("student", "enroll --password-stdin", "wrong-secret\n", "403", false)
+	call("student", "enroll --password-stdin", "first-secret\r\n", "OK", true)
+	call("professor", "course password --password-stdin", "\n", "nonblank", false)
+	call("professor", "course password --password-stdin", "second-secret", "OK", true)
 	call("student", "course mine", "", "CS1", true)
-	call("student", "withdraw 1", "", "OK", true)
-	call("student", "enroll 1 --password-stdin", "first-secret", "403", false)
-	call("student", "course password 1 --show", "", "403", false)
-	call("professor", "course password 1 --show", "", "second-secret", true)
-	exported := call("professor", "course export CS1", "", "enrollment_password: second-secret", true)
+	call("student", "withdraw", "", "OK", true)
+	call("student", "enroll --password-stdin", "first-secret", "403", false)
+	call("student", "course password --show", "", "403", false)
+	call("professor", "course password --show", "", "second-secret", true)
+	exported := call("professor", "--course CS1 course export", "", "enrollment_password: second-secret", true)
 	path := t.TempDir() + "/course.yaml"
 	if err := os.WriteFile(path, []byte(strings.Replace(exported, "CS1", "CS2", 1)), 0600); err != nil {
 		t.Fatal(err)
 	}
 	call("professor", "import "+path, "", "required", true)
-	call("student", "enroll 2 --password-stdin", "second-secret", "OK", true)
-	call("professor", "course password 1 --clear", "", "OK", true)
-	call("student", "enroll 1", "", "OK", true)
+	call("student", "--course CS2 enroll --password-stdin", "second-secret", "OK", true)
+	call("professor", "course password --clear", "", "OK", true)
+	call("student", "enroll", "", "OK", true)
 }

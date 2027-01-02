@@ -4,6 +4,21 @@ Run `make cli` from the repository root to build `bin/mcmctl`. To install
 on your Go binary path instead, run `go install ./cmd/mcmctl`. The examples
 below assume `mcmctl` is on your PATH.
 
+## Finding help
+
+Run `mcmctl help` for the command index or `mcmctl help all` for the full
+reference. Add a command or subcommand to narrow the output.
+
+```sh
+mcmctl help course
+mcmctl help team invitations
+mcmctl resource create-set --help
+mcmctl team finalize -h
+```
+
+Help works without a login or a connection to MCM. Bash completion also
+suggests topics after `mcmctl help`.
+
 ## Bash completion
 
 Enable completion for the current Bash session with
@@ -21,7 +36,7 @@ source <(bin/mcmctl completion bash)
 ```
 
 Try typing `mcmctl resource cr` and pressing Tab. For a list of supported
-owner types, type `mcmctl resource create-set 1 2 --owner ` and press Tab
+owner types, type `mcmctl --course CS101 resource create-set 2 --owner ` and press Tab
 twice. File paths complete after `import` and `--spec`.
 
 To load completion in future sessions, add the source line above to
@@ -46,14 +61,14 @@ Choose a unique course code and update all dates before reusing an export.
 
 ```sh
 mcmctl import examples/course.yaml
-mcmctl course export LAB2030 > course.yaml
-mcmctl --json course export LAB2030 > course.json
+mcmctl --course LAB2030 course export > course.yaml
+mcmctl --json --course LAB2030 course export > course.json
 # After editing course.yaml
 mcmctl import - < course.yaml
 ```
 
 Import creates a new course and its resource sets in a single transaction.
-There is no overwrite. Use a course ID or code to export a managed course.
+There is no overwrite. Select a managed course by code to export it.
 The export includes course settings, instructor usernames and set definitions.
 **Course exports include the shared enrollment password in clear text.**
 Keep them private and change the password before reusing a course.
@@ -70,8 +85,8 @@ Kubernetes sets default to `namespace`, `user-certificate`, `k8s-role` and
 `k8s-rolebinding`. Repeated defaults gain suffixes such as `-2` and `-3`.
 An explicitly requested name must be available within the course.
 
-Use `mcmctl resource sets 3` to see the names and IDs. A course manager can
-run `mcmctl resource rename-set 3 14 lab-access` to rename set 14 in course 3.
+Use `mcmctl --course LAB2030 resource sets` to see the names and IDs. A course manager can
+run `mcmctl --course LAB2030 resource rename-set 14 lab-access` to rename set 14.
 Exports use the new name for the set and all references to it. IDs and
 existing grants stay the same.
 
@@ -250,35 +265,69 @@ refresh it automatically.
 
 ## Work with courses
 
+Course commands use the exact, case-sensitive code shown beside the course
+title. **Positional course IDs have been removed.** For example, replace
+`mcmctl roster list 1` with `mcmctl --course CS101 roster list` if course 1
+has code CS101. Put global flags before the command.
+
+The CLI selects a course in this order.
+
+1. `--course CODE` for one command.
+2. `MCM_COURSE` for the current environment.
+3. The optional `course` field on the selected context in `~/.mcm/config.yaml`.
+
+```sh
+mcmctl config set-course CS101
+mcmctl --context prod config set-course CS202
+mcmctl config get-contexts
+mcmctl course get
+mcmctl --course CS202 roster list
+mcmctl config set-course --clear
+```
+
+Each context can have its own course even when it shares credentials.
+Configuration commands work offline. The server checks availability when
+you run a course command. Update the selection after renaming a course.
+When using `MCM_TOKEN` or `MCM_DEV_USER`, use the flag or environment variable
+because these authentication modes bypass the saved context.
+
+Listing, creating and importing courses need no selection. JSON responses
+retain the API's numeric IDs. The following examples assume CS101 unless
+otherwise specified.
+
+
 `course mine` lists the same courses as `dashboard`. Students see their
 enrollments, professors see courses they manage as primary instructors,
 and admins see all courses. Staff roles take precedence over an inherited
 student role. `--json course mine` returns just the course array.
 `course available` is student-only and lists open courses you have yet to join.
 
-`dashboard` also includes your academic ID if assigned. Use numeric course and academic
-IDs in the following examples. Replace the sample numbers with actual IDs.
+`dashboard` also includes your academic ID if assigned. Replace the sample
+professor IDs and student usernames with those in your deployment.
+Roster changes accept student usernames or numeric IDs. Students must have
+signed in to MCM at least once before an instructor can add them by name.
 
 ```sh
 mcmctl course list
-mcmctl course get 1
 mcmctl course create --code CS101 --title "Operating Systems" \
   --term "Fall 2030" --deadline 2030-10-10T12:00:00+03:00
-mcmctl course update 1 --title "Introduction to Operating Systems"
-mcmctl course deactivate 1
-mcmctl course activate 1
-mcmctl instructor add 1 7 primary
-mcmctl instructor remove 1 7
-mcmctl roster list 1
-mcmctl roster add 1 23
-mcmctl roster remove 1 23
+export MCM_COURSE=CS101
+mcmctl course get
+mcmctl course update --title "Introduction to Operating Systems"
+mcmctl course deactivate
+mcmctl course activate
+mcmctl instructor add 7 primary
+mcmctl instructor remove 7
+mcmctl roster list
+mcmctl roster add alice
+mcmctl roster remove alice
 ```
 
 Creation requires all four fields. Updates change only the supplied fields.
 Deadlines use RFC 3339 with a time zone. Tables show UTC. Instructor roles
 are `primary` (default, can manage the course) and `assistant`. Staff can
 adjust the roster outside the enrollment period. Only admins can delete
-a course with `mcmctl course delete ID --yes`, which also deletes its roster
+a course with `mcmctl course delete --yes`, which also deletes its roster
 and teams.
 
 Students can enroll and withdraw while a course is active and before its
@@ -286,29 +335,29 @@ deadline. The server takes the student identity from the login.
 
 ```sh
 mcmctl course available
-mcmctl enroll 1
+mcmctl enroll
 mcmctl course mine
-mcmctl withdraw 1
+mcmctl withdraw
 ```
 
 ### Enrollment passwords
 
 The PASSWORD column shows which courses require a password.
-`mcmctl enroll 1` prompts without echo when needed. Use the shared course
+`mcmctl enroll` prompts without echo when needed. Use the shared course
 password from the instructor. Withdrawal does not require it.
 
 Primary instructors and admins can add `--password` to `course create`
 to protect a course immediately, or manage an existing course with
 
 ```sh
-mcmctl course password 1          # set or rotate
-mcmctl course password 1 --show   # print the current shared password
-mcmctl course password 1 --clear  # restore open enrollment
+mcmctl course password          # set or rotate
+mcmctl course password --show   # print the current shared password
+mcmctl course password --clear  # restore open enrollment
 ```
 
 Use a single nonblank line of up to 256 UTF-8 bytes without control characters.
-For automation, use `--password-stdin` on `course create`, `course password ID`
-or `enroll ID` with input redirected from a private file. Existing
+For automation, use `--password-stdin` on `course create`, `course password`
+or `enroll` with input redirected from a private file. Existing
 enrollments are preserved when the password changes.
 
 PostgreSQL and exported manifests contain the password in clear text.
@@ -321,26 +370,47 @@ Course codes accept 1–16 ASCII letters, digits and internal hyphens.
 Team names accept 1–63 lowercase ASCII letters, digits and internal hyphens.
 Both must start with a letter. These rules apply to creation and renaming.
 
-Use the numeric course, team and MCM student IDs. For example, an enrolled
-student on course 1 creates a team, then uses its returned ID (3 here) to
-invite a classmate whose dashboard shows student ID 17.
+Every TEAM argument accepts a team name or numeric ID. Names match without
+regard to case within the selected course. If a disbanded team's name has
+been reused, the current team takes precedence. Use IDs for historical teams.
+All student arguments to team commands accept usernames or student IDs,
+including both sides of `team replace`. Use `@123` for the username `123`.
+
+Students can omit the team argument for `get`, `invite`, `cancel`, `leave`, `ready`,
+`unready`, `acquire` and `release`. These commands use the student's current
+membership in the selected course. Staff must give a team name or ID, even if they
+also have the student role.
+
+For example, create a team and invite an enrolled student by username.
+Usernames must uniquely identify a student in the selected course.
 
 ```sh
-mcmctl team create 1 red-team
-mcmctl team invite 1 3 17
+export MCM_COURSE=CS101
+mcmctl team create red-team
+mcmctl team invite student4
 ```
 
-As the invited student, list invitations and accept one.
+Run `mcmctl team invitations list` to see pending invitations **sent by your
+team**. Course managers must specify the team, e.g. `mcmctl team invitations list red-team`.
+Only members and course managers may see the outgoing list.
+
+As the invited student, use `mcmctl team invitations mine` to see only pending
+invitations **addressed to you** in this course. Both lists support `--json`.
+Use `team accept red-team` or `team decline red-team` to respond by team
+name. Numeric IDs such as `team accept 3` also work. Omit the team only
+when there is exactly one pending invitation in the selected course.
 
 ```sh
-mcmctl team list 1
-mcmctl team accept 1 3
-mcmctl team ready 1 3
+export MCM_COURSE=CS101
+mcmctl team invitations mine
+mcmctl team accept red-team
+mcmctl team get
+mcmctl team ready
 ```
 
-Use `team decline 1 3` to decline, `team leave 1 3` to leave after joining,
-or `team cancel 1 3 17` as a member or manager to cancel a pending invitation.
-Use `team unready 1 3` to withdraw readiness while still forming.
+Use `team leave` to leave after joining or `team unready` to withdraw readiness
+while still forming. A member can cancel a pending invitation with
+`team cancel student4`. A manager can use `team cancel 3 student4` for team 3.
 The final vote finalizes a student-managed team or submits an approval
 request. The `instructor` policy disables student formation actions.
 The formation deadline applies only to student changes.
@@ -350,18 +420,18 @@ on update to clear a deadline. An instructor can finalize a forming team
 directly, or approve or reject a pending team.
 
 ```sh
-mcmctl course update 1 --team-policy approval --min-team-size 2 --max-team-size 5 --team-lock 2030-10-20T12:00:00Z
-mcmctl roster list 1 --unassigned
-mcmctl team list 1 --status pending
-mcmctl team get 1 3
-mcmctl team rename 1 3 blue-team
-mcmctl team add 1 3 21
-mcmctl team remove 1 3 21
-mcmctl team replace 1 3 17 21
+mcmctl course update --team-policy approval --min-team-size 2 --max-team-size 5 --team-lock 2030-10-20T12:00:00Z
+mcmctl roster list --unassigned
+mcmctl team list --status pending
+mcmctl team get red-team
+mcmctl team rename red-team blue-team
+mcmctl team add blue-team alice
+mcmctl team remove blue-team alice
+mcmctl team replace blue-team student4 alice
 ```
 
-Choose the appropriate action for the team state from `team finalize 1 3`,
-`team approve 1 3`, or `team reject 1 3`. Finalized membership edits keep the
+Choose the appropriate action for the team state from `team finalize blue-team`,
+`team approve blue-team`, or `team reject blue-team`. Finalized membership edits keep the
 team finalized. Replacement works even if minimum and maximum are equal.
 
 ### Provisioners and resource sets
@@ -383,15 +453,15 @@ Use `--spec FILE` or `--spec -` on update to replace the JSON or YAML configurat
 A provisioner must be unused before removal. Null (ID 0) is read-only.
 
 Course managers can offer a simulated resource to each finalized team.
-For example, if the demo class ID is 1 and the course ID is 3, run
+For example, if the demo class ID is 1 and CS101 is selected, run
 
 ```sh
 mcmctl resource classes
-mcmctl resource provisioners 3 1
+mcmctl resource provisioners 1
 mcmctl resource schema 1 set > set.schema.json
 echo '{"prefix":"lab","deferred":true}' > set.json
-mcmctl resource create-set 3 1 --provisioner 0 --limit 2 --spec set.json
-mcmctl resource sets 3
+mcmctl resource create-set 1 --provisioner 0 --limit 2 --spec set.json
+mcmctl resource sets
 ```
 
 When a course is inactive, `resource sets` marks otherwise available sets
@@ -411,10 +481,11 @@ accepts `resource` and `status`. Use `team get` to check progress after
 acquisition and release. A grant holds capacity until deletion completes.
 
 For a finalized team, `team get` shows available resource set IDs and existing
-allocations. As a member run `mcmctl team acquire 1 3 5` to request a resource
-from set 5. Any current member or manager can release it for the whole team with
-`mcmctl team release 1 3 12 --yes`. After releasing all allocations,
-`mcmctl team disband 1 3 --yes` permanently retires the team.
+allocations. As a member run `mcmctl team acquire 5` to request a resource
+from set 5. A current member can release it for the whole team with
+`mcmctl team release 12 --yes`. A manager can use `mcmctl team release 3 12 --yes`.
+After releasing all allocations, a manager can permanently retire team 3
+with `mcmctl team disband 3 --yes`.
 
 ### Release all resources in a course
 
@@ -422,29 +493,29 @@ Deactivation leaves existing grants in place. To close a course and release
 its resources, a primary instructor or admin can run
 
 ```sh
-mcmctl course deactivate 3
-mcmctl resource grants 3
-mcmctl resource release-all 3
-mcmctl resource release-all 3 --yes
+mcmctl course deactivate
+mcmctl resource grants
+mcmctl resource release-all
+mcmctl resource release-all --yes
 ```
 
 Without `--yes` the command only previews the count. With `--yes` it takes
 a fresh snapshot and requests deletion of all current grants, including
 pending and failed acquisitions. Data may be permanently lost. Check
-`mcmctl resource grants 3` for progress. The sets remain available for reuse.
+`mcmctl resource grants` for progress. The sets remain available for reuse.
 You can also release all grants on an active course where new requests
 remain possible.
 
 ### Acquire and release for a student
 
 Primary instructors and admins can request resources for a student by
-enrolled username. For example, to acquire set 5 for Alice in course 3,
+enrolled username. For example, to acquire set 5 for Alice in CS101,
 inspect the result and then release it if the returned grant ID is 12, run
 
 ```sh
-mcmctl resource acquire 3 5 --for alice
-mcmctl resource grants 3
-mcmctl resource release 3 12 --yes
+mcmctl resource acquire 5 --for alice
+mcmctl resource grants
+mcmctl resource release 12 --yes
 ```
 
 Team grants belong to Alice's entire finalized team. A membership grant
@@ -454,41 +525,41 @@ Release uses the grant ID, so no username is needed.
 ### Named dependencies
 
 Use `resource classes` to see each input's class, version and owner.
-The following example assumes course 3, demo class 1 and newly created
+The following example assumes CS101, demo class 1 and newly created
 set IDs 14, 22 and 47. As the course manager, run
 
 ```sh
-mcmctl resource create-set 3 1 --owner student
-mcmctl resource create-set 3 1 --owner team
-mcmctl resource create-set 3 1 --owner student-in-team \
+mcmctl resource create-set 1 --owner student
+mcmctl resource create-set 1 --owner team
+mcmctl resource create-set 1 --owner student-in-team \
   --depends account=14 --depends namespace=22
-mcmctl resource sets 3
+mcmctl resource sets
 ```
 
 Each prerequisite set must have a limit of one per owner. Students request
 their own accounts. One member of a finalized team requests its namespace.
 
 ```sh
-mcmctl resource acquire 3 14
-mcmctl resource acquire 3 22
-mcmctl resource grants 3
+mcmctl resource acquire 14
+mcmctl resource acquire 22
+mcmctl resource grants
 ```
 
-Once both grants are active, run `mcmctl resource acquire 3 47`.
-Use `mcmctl --json resource grants 3` to inspect the exact bindings.
-Use `mcmctl resource release 3 12 --yes` for your own student or membership
+Once both grants are active, run `mcmctl resource acquire 47`.
+Use `mcmctl --json resource grants` to inspect the exact bindings.
+Use `mcmctl resource release 12 --yes` for your own student or membership
 grant, or a shared grant of your finalized team. Release dependents first.
 After deletion completes you can acquire again. Course managers can also
 release grants and add `--cascade` to include all dependents. The sets remain.
 
 ### Remove a resource set
 
-As a course manager, review the resource count with `mcmctl resource sets 3`.
-To permanently remove set 5 from course 3 **and delete all its resources
-across all teams**, run `mcmctl resource remove-set 3 5 --yes`. The command
+As a course manager, review the resource count with `mcmctl resource sets`.
+To permanently remove set 5 from CS101 **and delete all its resources
+across all teams**, run `mcmctl resource remove-set 5 --yes`. The command
 acknowledges the request. Repeat the listing to see the remaining count.
 If other sets require this one, review the removal preview in
-`mcmctl resource sets 3`. Use `mcmctl resource remove-set 3 5 --cascade --yes`
+`mcmctl resource sets`. Use `mcmctl resource remove-set 5 --cascade --yes`
 to permanently delete the dependent sets and their grants as well. Each set
 disappears once its grants and dependent sets are gone.
 
@@ -524,10 +595,11 @@ requires Keycloak and is unavailable in this mode.
 
 ```sh
 export MCM_URL=http://localhost:8080
+export MCM_COURSE=CS101
 export MCM_DEV_USER='sub=teacher&username=Alex&roles=professor'
 mcmctl course create --code CS101 --term Fall --title Systems --deadline 2030-10-10T12:00:00Z
-MCM_DEV_USER='sub=student&username=Jo&roles=student' mcmctl enroll 1
-mcmctl roster list 1
+MCM_DEV_USER='sub=student&username=Jo&roles=student' mcmctl enroll
+mcmctl roster list
 unset MCM_DEV_USER
 ```
 
@@ -538,12 +610,12 @@ configured, a manager can create a demo set that generates a sample password.
 
 ```sh
 mcmctl resource schema 1 secrets
-echo '{"credential":true}' | mcmctl resource create-set 3 1 --owner student --spec -
-mcmctl --json resource grants 3
+echo '{"credential":true}' | mcmctl resource create-set 1 --owner student --spec -
+mcmctl --json resource grants
 ```
 
 After acquisition, look for `has_secrets` on an active grant. Run
-`mcmctl resource secrets 3 12` to print the private JSON for grant 12.
+`mcmctl resource secrets 12` to print the private JSON for grant 12.
 Keep this output out of logs and shared terminals. The UI offers **Reveal
 credentials**. The eligible owner, current members of an owning team,
 primary course instructors and MCM admins may reveal credentials.
@@ -553,12 +625,12 @@ An individual membership grant is private from other students.
 ### Student Kubernetes credentials
 
 First [enable certificate signing](../../deploy/kustomize/README.md#student-certificate-signing).
-Use `mcmctl resource classes` and `mcmctl resource provisioners 3 3` to check IDs.
-For example, a course manager offers class 3 to students in course 3 using
+Use `mcmctl resource classes` and `mcmctl resource provisioners 3` to check IDs.
+For example, a course manager offers class 3 to students in CS101 using
 provisioner 2. Choose a future UTC deadline at least 11 minutes away.
 
 ```sh
-mcmctl resource create-set 3 3 --owner student --provisioner 2 \
+mcmctl resource create-set 3 --owner student --provisioner 2 \
   --expires-at 2027-06-30T18:00:00Z
 ```
 
@@ -566,10 +638,10 @@ As a student, substitute the returned set ID for 8 and grant ID for 12.
 Wait for the grant to become active before exporting its private kubeconfig.
 
 ```sh
-mcmctl resource acquire 3 8
-mcmctl resource grants 3
+mcmctl resource acquire 8
+mcmctl resource grants
 umask 077
-mcmctl resource kubeconfig 3 12 > alice.kubeconfig
+mcmctl resource kubeconfig 12 > alice.kubeconfig
 kubectl --kubeconfig=alice.kubeconfig auth whoami
 ```
 
@@ -620,20 +692,20 @@ mcmctl provisioner update 2 --spec /secure/rotated-cluster.json
 ```
 
 Replace the example IDs with the IDs returned by your deployment. A
-course manager can offer one namespace per finalized team in course 3.
+course manager can offer one namespace per finalized team in CS101.
 
 ```sh
 mcmctl resource classes
-mcmctl resource provisioners 3 2
-echo '{"prefix":"lab"}' | mcmctl resource create-set 3 2 --provisioner 2 --owner team --spec -
+mcmctl resource provisioners 2
+echo '{"prefix":"lab"}' | mcmctl resource create-set 2 --provisioner 2 --owner team --spec -
 ```
 
 Prefixes start with a lowercase letter and allow lowercase letters and digits
 up to 12 characters. A member can acquire set 7 and check the assigned name.
 
 ```sh
-mcmctl resource acquire 3 7
-mcmctl resource grants 3
+mcmctl resource acquire 7
+mcmctl resource grants
 ```
 
 The grant creates a namespace. Student Kubernetes authentication and role
@@ -644,7 +716,7 @@ the namespace and its contents.
 
 Use the same [RBAC-enabled provisioner](../../deploy/kustomize/README.md#namespaced-rbac)
 for all four sets. Confirm the class IDs with `mcmctl resource classes`.
-This example uses course 3, provisioner 2 and a student credentials set
+This example uses CS101, provisioner 2 and a student credentials set
 with ID 8. Replace each example set ID with the ID returned by MCM.
 
 ```sh
@@ -658,17 +730,17 @@ cat >reader.json <<'JSON'
 JSON
 
 # Personal namespace (set 9), Role (10), and binding (11).
-mcmctl resource create-set 3 2 --provisioner 2 --owner student
-mcmctl resource create-set 3 4 --provisioner 2 --owner student \
+mcmctl resource create-set 2 --provisioner 2 --owner student
+mcmctl resource create-set 4 --provisioner 2 --owner student \
   --depends namespace=9 --spec reader.json
-mcmctl resource create-set 3 5 --provisioner 2 --owner student \
+mcmctl resource create-set 5 --provisioner 2 --owner student \
   --depends role=10 --depends credentials=8
 
 # Team namespace (12), shared Role (13), and per-member binding (14).
-mcmctl resource create-set 3 2 --provisioner 2 --owner team
-mcmctl resource create-set 3 4 --provisioner 2 --owner team \
+mcmctl resource create-set 2 --provisioner 2 --owner team
+mcmctl resource create-set 4 --provisioner 2 --owner team \
   --depends namespace=12 --spec reader.json
-mcmctl resource create-set 3 5 --provisioner 2 --owner student-in-team \
+mcmctl resource create-set 5 --provisioner 2 --owner student-in-team \
   --depends role=13 --depends credentials=8
 ```
 
@@ -677,6 +749,6 @@ is active, acquire the Role. Once the Role and credentials are active,
 acquire the binding. One team member acquires the shared namespace and Role.
 Each member acquires their own binding.
 
-Use `mcmctl resource grants 3` to find the namespace and credential grant ID.
+Use `mcmctl resource grants` to find the namespace and credential grant ID.
 After exporting the kubeconfig, verify access with
 `kubectl --kubeconfig=alice.kubeconfig -n cs101-s-alice auth can-i list pods`.

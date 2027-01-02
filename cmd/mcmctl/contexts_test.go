@@ -24,7 +24,7 @@ func testContexts(t *testing.T, server string) string {
 	for _, k := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "AppData"} {
 		t.Setenv(k, home)
 	}
-	for _, k := range []string{"MCM_URL", "MCM_ISSUER", "MCM_TOKEN", "MCM_DEV_USER"} {
+	for _, k := range []string{"MCM_URL", "MCM_ISSUER", "MCM_COURSE", "MCM_TOKEN", "MCM_DEV_USER"} {
 		t.Setenv(k, "")
 	}
 	path, err := configPath()

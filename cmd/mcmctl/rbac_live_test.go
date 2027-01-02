@@ -26,7 +26,7 @@ func TestRBACLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() {
-		call("professor", "resource release-all 1 --yes")
+		call("professor", "resource release-all --yes")
 		for range 45 {
 			pending := false
 			for id := int64(7); id >= 1; id-- {
@@ -47,7 +47,7 @@ func TestRBACLive(t *testing.T) {
 	}()
 	acquire := func(id int64) string {
 		t.Helper()
-		call("student", fmt.Sprintf("resource acquire 1 %d", id))
+		call("student", fmt.Sprintf("resource acquire %d", id))
 		for range 12 {
 			if err := svc.ProcessResource(ctx, id); err != nil {
 				t.Fatal("apply", id, err)
@@ -65,7 +65,7 @@ func TestRBACLive(t *testing.T) {
 		return ""
 	}
 	acquire(1)
-	cfg := call("student", "resource kubeconfig 1 1")
+	cfg := call("student", "resource kubeconfig 1")
 	client, server := checkIdentity(t, cfg, "mcm:"+code, end)
 	checkAccess := func(ns string, want int) {
 		t.Helper()
@@ -87,12 +87,12 @@ func TestRBACLive(t *testing.T) {
 	}
 	create := func(owner, binding string, nsID int64) string {
 		t.Helper()
-		call("professor", "resource create-set 1 2 --provisioner 2 --owner "+owner)
+		call("professor", "resource create-set 2 --provisioner 2 --owner "+owner)
 		call("professor", fmt.Sprintf(
-			"resource create-set 1 4 --provisioner 2 --owner %s --spec %s --depends namespace=%d",
+			"resource create-set 4 --provisioner 2 --owner %s --spec %s --depends namespace=%d",
 			owner, file, nsID))
 		call("professor", fmt.Sprintf(
-			"resource create-set 1 5 --provisioner 2 --owner %s --depends role=%d --depends credentials=1",
+			"resource create-set 5 --provisioner 2 --owner %s --depends role=%d --depends credentials=1",
 			binding, nsID+1))
 		ns := acquire(nsID)
 		acquire(nsID + 1)
@@ -102,10 +102,10 @@ func TestRBACLive(t *testing.T) {
 		return ns
 	}
 	personal := create("student", "student", 2)
-	call("student", "team create 1 dragons")
-	call("student", "team ready 1 1")
+	call("student", "team create dragons")
+	call("student", "team ready")
 	shared := create("team", "student-in-team", 5)
-	call("student", "resource release 1 7 --yes")
+	call("student", "resource release 7 --yes")
 	if err := svc.ProcessResource(ctx, 7); err != nil {
 		t.Fatal(err)
 	}

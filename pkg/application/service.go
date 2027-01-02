@@ -55,6 +55,7 @@ type Service interface {
 
 	// Teams
 	ChangeTeam(ctx context.Context, courseID int64, change course.TeamChange) (course.Team, error)
+	ListTeamInvitations(ctx context.Context, courseID, teamID int64, incoming bool) ([]course.TeamInvitation, error)
 	ListTeams(ctx context.Context, courseID int64) ([]course.Team, error)
 	CreateTeam(ctx context.Context, input course.CreateTeamInput) (course.Team, error)
 	UpdateTeam(ctx context.Context, teamID int64, input course.UpdateTeamInput) (course.Team, error)

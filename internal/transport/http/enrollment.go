@@ -243,15 +243,26 @@ func (h *coursePageHandler) roster(w http.ResponseWriter, r *http.Request, id in
 	}
 	var student int64
 	var err error
-	if r.Method == http.MethodPost && strings.HasSuffix(r.Pattern, "/add") {
+	// An @ prefix distinguishes usernames (including numeric ones) from IDs.
+	apiName := strings.HasPrefix(r.PathValue("student"), "@")
+	if apiName || (r.Method == http.MethodPost && strings.HasSuffix(r.Pattern, "/add")) {
 		d, e := h.service.CourseDirectory(r.Context(), id)
 		if e != nil {
 			handleCourseError(w, e)
 			return
 		}
-		student = d.Students.Resolve(r.PostFormValue("username"))
+		username := strings.TrimPrefix(r.PathValue("student"), "@")
+		if !apiName {
+			username = r.PostFormValue("username")
+		}
+		student = d.Students.Resolve(username)
 		if student == 0 {
-			h.renderDetail(w, r, id, "Enter a unique student username. The student must sign in to MCM first.")
+			const message = "Enter a unique student username. The student must sign in to MCM first."
+			if apiName {
+				writeError(w, http.StatusBadRequest, message)
+			} else {
+				h.renderDetail(w, r, id, message)
+			}
 			return
 		}
 	} else {

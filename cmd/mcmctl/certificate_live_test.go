@@ -29,10 +29,10 @@ func TestCertificateLive(t *testing.T) {
 	st, svc, call, code, end := certificateCluster(t)
 	var original string
 	for id := int64(1); id <= 2; id++ {
-		call("student", "resource acquire 1 1")
+		call("student", "resource acquire 1")
 		func() {
 			defer func() {
-				call("student", fmt.Sprintf("resource release 1 %d --yes", id))
+				call("student", fmt.Sprintf("resource release %d --yes", id))
 				if err := svc.ProcessResource(t.Context(), id); err != nil {
 					t.Error("release", err)
 				}
@@ -53,14 +53,14 @@ func TestCertificateLive(t *testing.T) {
 				}
 				time.Sleep(time.Second)
 			}
-			cfg := call("student", fmt.Sprintf("resource kubeconfig 1 %d", id))
+			cfg := call("student", fmt.Sprintf("resource kubeconfig %d", id))
 			if id == 1 {
 				original = cfg
 				checkIdentity(t, cfg, "mcm:"+code, end)
 			} else if original != cfg {
 				t.Fatal("reacquisition changed kubeconfig")
 			}
-			if cfg != call("admin", fmt.Sprintf("resource kubeconfig 1 %d", id)) {
+			if cfg != call("admin", fmt.Sprintf("resource kubeconfig %d", id)) {
 				t.Error("admin kubeconfig mismatch")
 			}
 		}()
@@ -139,6 +139,6 @@ func certificateCluster(t *testing.T) (*memory.Store, *service.Service, func(str
 	}
 	st, svc, call := liveCluster(t, vault, "provisioner create kubernetes-local test --spec "+file, code, code)
 	end := time.Now().UTC().Add(20 * time.Minute)
-	call("professor", "resource create-set 1 3 --owner student --provisioner 2 --expires-at "+end.Format(time.RFC3339))
+	call("professor", "resource create-set 3 --owner student --provisioner 2 --expires-at "+end.Format(time.RFC3339))
 	return st, svc, call, code, end
 }

@@ -34,6 +34,14 @@ type TeamResource struct {
 	IDs           []int64                    `json:"allocated_ids"`
 }
 
+// TeamInvitation describes a pending invitation in one course.
+type TeamInvitation struct {
+	TeamID    int64  `json:"team_id"`
+	TeamName  string `json:"team_name"`
+	StudentID int64  `json:"student_id"`
+	Username  string `json:"username"`
+}
+
 type Team struct {
 	Resources   []TeamResource `json:"resources,omitempty"`
 	Ready       []int64        `json:"ready"`
@@ -57,6 +65,13 @@ type CreateTeamInput struct {
 type UpdateTeamInput struct {
 	Name   *string `json:"name,omitempty"`
 	Status *string `json:"status,omitempty"`
+}
+
+// TeamChangeRequest accepts a course-scoped username in place of student_id
+// for invitations. Only resolved IDs reach the team state machine.
+type TeamChangeRequest struct {
+	TeamChange
+	Username string `json:"username,omitempty"`
 }
 
 type TeamChange struct {

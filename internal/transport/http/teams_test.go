@@ -112,7 +112,7 @@ func TestTeamWorkflow(t *testing.T) {
 	request("alice", "POST", ui, "action=create&name=alpha", 303)
 	request("prof", "POST", api, `{"action":"rename","team_id":1,"name":"bad-"}`, 400, "lowercase")
 	if strings.Contains(request(
-		"alice", "GET", ui, "", 200,
+		"alice", "GET", ui, "", 200, "CS1 · Systems",
 		"Invite student", "Leave team", "alpha", "Student username",
 	), "carol") {
 		t.Fatal("student can see other roster names")
@@ -121,6 +121,8 @@ func TestTeamWorkflow(t *testing.T) {
 	request("prof", "GET", ui, "", 200, `<option value="bob">`)
 	request("alice", "POST", api, `{"action":"create","name":"beta"}`, 409)
 	request("alice", "POST", api, `{"action":"invite","team_id":1,"student_id":42}`, 409)
+	request("alice", "POST", api, `{"action":"invite","team_id":1,"student_id":2,"username":"bob"}`, 400)
+	request("carol", "POST", api, `{"action":"invite","team_id":1,"username":"bob"}`, 403)
 	request("alice", "POST", ui, "action=invite&team_id=1&username=bob", 303)
 	request("alice", "GET", ui, "", 200, "Cancel invitation")
 	request("alice", "POST", ui, "action=cancel&team_id=1&student_id=2", 303)

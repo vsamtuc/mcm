@@ -2,9 +2,9 @@
 <section class="space-y-6">
   {{if .Staff}}<a class="link" href="/courses/{{.Course.ID}}">Course and roster</a>
   {{else}}<a class="link" href="/enroll">My courses</a>{{end}}
-  <h1 class="text-3xl font-bold">{{.Title}}</h1>
+  <h1 class="text-3xl font-bold">Teams</h1>
   <div class="space-y-1">
-    <p>{{.Course.Title}} · {{.Course.Term}} · {{.Course.MinTeamSize}}–{{.Course.MaxTeamSize}} students per team</p>
+    <p><strong>{{.Course.Code}} · {{.Course.Title}}</strong> · {{.Course.Term}} · {{.Course.MinTeamSize}}–{{.Course.MaxTeamSize}} students per team</p>
     <p>{{if eq .Course.TeamPolicy "instructor"}}Instructors assign members and finalize teams.
       {{else if eq .Course.TeamPolicy "approval"}}When everyone is ready, an instructor reviews the team.
       {{else}}When everyone is ready, the team is finalized.{{end}}</p>
