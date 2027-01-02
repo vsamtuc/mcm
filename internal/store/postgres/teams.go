@@ -59,7 +59,7 @@ func (s *Store) ListTeams(ctx context.Context, cid int64) ([]course.Team, error)
 	return readTeams(ctx, s.db, cid)
 }
 
-// A new membership supersedes other offers. Empty teams cannot retain live offers.
+// Withdrawal cancels the student's invitations and any offers from teams left empty.
 func cancelInvites(ctx context.Context, tx *sql.Tx, cid, sid int64) error {
 	_, err := tx.ExecContext(ctx, `UPDATE team_change_requests r SET status='cancelled',reviewed_at=now()
  FROM teams t WHERE t.id=r.team_id AND t.course_id=$1 AND r.request_type='invite' AND r.status='pending'
@@ -175,7 +175,19 @@ func persistTeam(ctx context.Context, tx *sql.Tx, old, next course.Team, actor i
 			if _, err := tx.ExecContext(ctx, "INSERT INTO team_memberships(team_id,student_id) VALUES($1,$2)", next.ID, id); err != nil {
 				return err
 			}
-			if err := cancelInvites(ctx, tx, next.CourseID, id); err != nil {
+			// The chosen invitation was resolved above. Only a student's
+			// acceptance counts as declining competing offers.
+			status := "cancelled"
+			if action == "accept" && id == actor {
+				status = "declined"
+			}
+			_, err := tx.ExecContext(ctx, `UPDATE team_change_requests r
+				SET status=$3, reviewed_at=now()
+				FROM teams t
+				WHERE t.id=r.team_id AND t.course_id=$1
+				  AND r.request_type='invite' AND r.status='pending'
+				  AND (r.payload->>'student_id')::bigint=$2`, next.CourseID, id, status)
+			if err != nil {
 				return err
 			}
 		}

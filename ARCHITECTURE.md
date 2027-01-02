@@ -136,6 +136,10 @@ formation deadline. Each addition requires current enrollment, no other
 current team in the course and a free place. PostgreSQL records invitations
 in `team_change_requests` with request type `invite`, the sender as
 `requested_by_id`, and the recipient's `student_id` in the payload.
+Accepting an invitation marks it `accepted` and all other pending offers
+to that student in the same course `declined` in one transaction. Each
+decision records `reviewed_at`. An inviting team's cancellation is recorded
+as `cancelled`. Leaving a team never restores an invitation.
 
 | State | Transitions |
 | --- | --- |

@@ -412,6 +412,8 @@ Only members and course managers may see the outgoing list.
 
 As the invited student, use `mcmctl team invitations mine` to see only pending
 invitations **addressed to you** in this course. Both lists support `--json`.
+Accepting one invitation automatically declines your other pending invitations
+in the same course. Leaving the team does not restore those invitations.
 Use `team accept red-team` or `team decline red-team` to respond by team
 name. Numeric IDs such as `team accept 3` also work. Omit the team only
 when there is exactly one pending invitation in the selected course.
